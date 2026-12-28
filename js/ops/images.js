@@ -6,6 +6,7 @@ import { detectQuad, defaultQuad, warp, enhance, outputSize } from '../core/scan
 import { imagesToPdf } from '../core/pdfops.js';
 import { splitName, humanSize } from '../core/bytes.js';
 import { h, toast } from '../ui.js';
+import { t } from '../i18n.js';
 
 const IMG = ['jpg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'ico'];
 const isImg = it => IMG.includes(it.det?.ext);
@@ -22,14 +23,14 @@ export function renameWith(pattern, it, i, total, ext) {
 }
 
 defineOp({
-  id: 'img-convert', group: '이미지', title: '사진 한꺼번에 바꾸기',
-  desc: '여러 장을 한 번에 형식 바꾸기(HEIC→JPG 포함), 크기 줄이기, 번호 붙여 이름 바꾸기. 숨은 정보(위치 등)는 함께 지워져요.',
+  id: 'img-convert', group: '이미지', icon: 'convert', title: '이미지 변환',
+  desc: '형식, 크기, 이름 일괄 변경. HEIC 지원',
   accepts: items => all(items, isImg),
   suggest: items => items.some(it => it.det.ext === 'heic'),
   params: [
     { key: 'format', label: '저장 형식', type: 'select', default: 'jpg', options: [['jpg', 'JPG'], ['png', 'PNG'], ['webp', 'WebP'], ['keep', '원래 형식 (HEIC 등은 JPG)']] },
     { key: 'maxSide', label: '긴 변 최대 (px, 0 = 그대로)', type: 'number', default: 0, min: 0, max: 20000, step: 100 },
-    { key: 'quality', label: '화질 (%)', type: 'number', default: 88, min: 10, max: 100, step: 1, help: 'JPG·WebP에만 써요.' },
+    { key: 'quality', label: '화질 (%)', type: 'number', default: 88, min: 10, max: 100, step: 1, help: 'JPG, WebP에만 적용' },
     { key: 'rename', label: '이름 규칙', type: 'text', default: '{name}', help: '{name} = 원래 이름, {n} = 번호. 예: 여행_{n} → 여행_01.jpg' },
   ],
   async run(items, p, ctx) {
@@ -52,8 +53,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'img-strip', group: '개인정보', title: '사진 숨은 정보 지우기',
-  desc: '사진 속 위치(GPS), 기기, 찍은 시각 같은 정보를 지워요. JPG·PNG·WebP는 화질을 한 픽셀도 건드리지 않아요.',
+  id: 'img-strip', group: '개인정보', icon: 'eraser', title: '사진 정보 지우기',
+  desc: 'GPS 위치, 기기, 촬영 시각 삭제. 화질 손실 없음',
   accepts: items => all(items, isImg),
   suggest: items => items.some(it => it.meta?.gps),
   async run(items, p, ctx) {
@@ -80,8 +81,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'img-fit', group: '이미지', title: '사진 용량 맞추기',
-  desc: '"500KB 이하"처럼 정하면 화질을 가장 덜 잃는 선에서 딱 맞춰요. 제출 사이트 용량 제한용이에요.',
+  id: 'img-fit', group: '이미지', icon: 'shrink', title: '이미지 용량 줄이기',
+  desc: '정한 KB 이하로, 화질은 최대한 유지',
   accepts: items => all(items, isImg),
   params: [
     { key: 'targetKB', label: '목표 용량 (KB)', type: 'number', default: 500, min: 10, max: 100000, step: 10 },
@@ -140,8 +141,8 @@ async function scanOutputs(I, items, quads, p, ctx) {
 }
 
 defineOp({
-  id: 'photo-scan', group: '이미지', title: '종이 사진 → 스캔본',
-  desc: '폰으로 비뚤게 찍은 종이를 반듯하게 펴고, 그림자를 지워 하얀 배경으로 만든 다음 PDF로 묶어요.',
+  id: 'photo-scan', group: '이미지', icon: 'scan', title: '문서 스캔',
+  desc: '찍은 종이 사진을 반듯한 스캔 PDF로',
   accepts: items => all(items, it => isImg(it) && it.det.ext !== 'gif' && it.det.ext !== 'ico'),
   params: [MODE, OUT],
   async run(items, p, ctx) { return scanOutputs(await lib(), items, null, p, ctx); },
@@ -151,7 +152,7 @@ defineOp({
 async function scanView(items, ctx) {
   items = items.filter(it => isImg(it));
   const I = await lib();
-  const { body, close, alive } = ctx.sheet(items.length === 1 ? `${items[0].name} — 스캔` : `사진 ${items.length}장 — 스캔`);
+  const { body, close, alive } = ctx.sheet('문서 스캔', items.length === 1 ? items[0].name : t('사진 {0}장', { 0: items.length }));
   body.append(h('p.hint', '종이를 찾는 중…'));
   const PREV = 1200; // preview works on a small copy: fast, and decoded only once per photo
   const shots = [];
@@ -192,7 +193,7 @@ async function scanView(items, ctx) {
       const q = s.quad.map(([x, y]) => [x * k, y * k]);
       const flat = enhance(warp(s.small, q, outputSize(q, 900)), mode.value);
       const c = I.imageDataToCanvas(flat);
-      c.setAttribute('aria-label', '스캔 미리보기');
+      c.setAttribute('aria-label', t('스캔 미리보기'));
       prev.replaceChildren(c);
     } catch (e) {
       prev.replaceChildren(h('p.flag.warn', e.message || '이 모서리로는 펼 수 없어요. 점을 다시 잡아 주세요.'));
@@ -200,7 +201,7 @@ async function scanView(items, ctx) {
   }
   function draw() {
     const s = shots[cur];
-    status.textContent = s.auto ? '종이를 찾았어요. 모서리 점을 끌어서 다듬을 수 있어요.' : '종이를 못 찾았어요. 네 모서리 점을 종이 끝에 맞춰 끌어 주세요.';
+    status.textContent = t(s.auto ? '종이를 찾았어요. 모서리 점을 끌어서 다듬을 수 있어요.' : '종이를 못 찾았어요. 네 모서리 점을 종이 끝에 맞춰 끌어 주세요.');
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('viewBox', `0 0 ${s.w} ${s.h}`);
@@ -213,7 +214,7 @@ async function scanView(items, ctx) {
       const c = document.createElementNS(NS, 'circle');
       c.setAttribute('r', r); c.setAttribute('class', 'scanpt');
       c.setAttribute('tabindex', '0'); c.setAttribute('role', 'slider');
-      c.setAttribute('aria-label', ['왼쪽 위', '오른쪽 위', '오른쪽 아래', '왼쪽 아래'][i] + ' 모서리 (방향키로 옮기기)');
+      c.setAttribute('aria-label', t(['왼쪽 위', '오른쪽 위', '오른쪽 아래', '왼쪽 아래'][i]) + t(' 모서리 (방향키로 옮기기)'));
       c.addEventListener('keydown', e => {
         const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
         if (!d) return;
@@ -265,7 +266,7 @@ async function scanView(items, ctx) {
     saving = true; save.disabled = true;
     try {
       const outs = await scanOutputs(I, shots.map(s => s.it), shots.map(s => s.quad), { mode: mode.value, output: output.value }, ctx);
-      await ctx.add(outs, items.length === 1 ? items[0].name : `사진 ${items.length}장`);
+      await ctx.add(outs, items.length === 1 ? items[0].name : t('사진 {0}장', { 0: items.length }));
       toast('스캔본이 작업대에 올라갔어요.');
       close();
     } catch (e) { toast(e.message, 'err'); }
@@ -283,7 +284,7 @@ defineAnnotator(async it => {
   if (!info?.found.length) return;
   const gps = !!info.exif?.gps;
   it.meta = { ...it.meta, gps, photoMeta: describeMeta(info) };
-  it.flags = [...(it.flags || []), gps ? ['warn', '위치 정보(GPS)가 들어 있어요'] : ['info', '숨은 정보가 있어요']];
+  it.flags = [...(it.flags || []), gps ? ['warn', 'GPS 위치 포함'] : ['info', '숨은 정보 포함']];
 });
 
 export const _test = { renameWith };

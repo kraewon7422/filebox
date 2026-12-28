@@ -11,7 +11,7 @@
 // })
 // ctx: { progress(f, msg), log(msg, kind), signal, ask(msg, opts), add(outItems, fromItem), sheet(title) }
 
-export const GROUPS = ['살펴보기', '압축', '한글·문서', 'PDF', '이미지', '개인정보', '영상·소리', '정리', '보내기'];
+export const GROUPS = ['정보', '압축', '문서', 'PDF', '이미지', '개인정보', '미디어', '정리', '전송'];
 export const OPS = [];
 
 export function defineOp(op) {

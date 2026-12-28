@@ -1,4 +1,14 @@
 // Tiny DOM helpers shared by the app and the tool views.
+// Every string child and title/aria-label/placeholder/alt goes through tr(), so English mode needs no
+// per-call wrapping. File names must be passed as text(name) so they are never "translated".
+import { tr } from './i18n.js';
+
+const TR_ATTRS = new Set(['title', 'aria-label', 'placeholder', 'alt']);
+/** A text node that is shown exactly as given (file names, paths). */
+export const text = s => document.createTextNode(String(s));
+/** An attribute value or child shown exactly as given (already translated, or a file name). */
+export const raw = s => new Raw(s);
+class Raw { constructor(s) { this.s = String(s); } toString() { return this.s; } }
 
 /** h('div.cls#id', {attr}, ...children) */
 export function h(sel, attrs, ...kids) {
@@ -6,15 +16,17 @@ export function h(sel, attrs, ...kids) {
   const m = /^([a-z0-9-]+)?((?:[.#][\w-]+)*)$/i.exec(sel);
   const el = document.createElement(m[1] || 'div');
   for (const part of m[2].match(/[.#][\w-]+/g) || []) part[0] === '.' ? el.classList.add(part.slice(1)) : (el.id = part.slice(1));
-  for (const [k, v] of Object.entries(attrs)) {
+  for (let [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
+    if (v instanceof Raw) v = v.s;
+    else if (TR_ATTRS.has(k) && typeof v === 'string') v = tr(v);
     if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else if (k in el && typeof v !== 'string' && k !== 'list') el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k instanceof Node ? k : k instanceof Raw ? k.s : tr(String(k)));
   return el;
 }
 
@@ -27,11 +39,36 @@ const ICONS = {
   up: '<path d="M12 19V5m0 0-6 6m6-6 6 6"/>',
   down: '<path d="M12 5v14m0 0-6-6m6 6 6-6"/>',
   rotate: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>',
+  // tool icons: one 24px grid, same stroke
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="7.5" r="1.4"/>',
+  zip: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 3v2M12 7v2M12 11v2"/><rect x="10" y="14" width="4" height="4" rx="1"/>',
+  unpack: '<path d="M3 9h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 9l2-5h14l2 5"/><path d="M12 18v-6m-3 3 3 3 3-3"/>',
+  rename: '<path d="M4 7V5h11v2M9.5 5v14M7 19h5"/><path d="M15 13l4 4M19 13l-4 4"/>',
+  docpdf: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6m-2-2 2 2-2 2"/>',
+  text: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 15h6M9 18h4"/>',
+  convert: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+  eraser: '<path d="M7 21h13"/><path d="M5.5 15.5 15 6l4 4-9.5 9.5H8z"/><path d="M10 11l4 4"/>',
+  shrink: '<path d="M4 14h6v6M20 10h-6V4"/><path d="M14 10l7-7M3 21l7-7"/>',
+  scan: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M7 12h10"/>',
+  merge: '<rect x="3" y="3" width="8" height="10" rx="1"/><rect x="13" y="3" width="8" height="10" rx="1"/><path d="M7 13v3a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-3M12 18v3"/>',
+  split: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5 20 19M8 16.5 20 5"/>',
+  pages: '<rect x="3" y="3" width="7.5" height="9" rx="1"/><rect x="13.5" y="3" width="7.5" height="9" rx="1"/><rect x="3" y="15" width="7.5" height="6" rx="1"/><rect x="13.5" y="15" width="7.5" height="6" rx="1"/>',
+  contrast: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/>',
+  hash: '<path d="M5 9h15M4 15h15M10 3 8 21M16 3l-2 18"/>',
+  stamp: '<path d="M9 13V9a3 3 0 1 1 6 0v4"/><path d="M5 13h14v4H5zM7 21h10"/>',
+  lock: '<rect x="4.5" y="11" width="15" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>',
+  unlock: '<rect x="4.5" y="11" width="15" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 7.6-1.7"/>',
+  repair: '<path d="M14.5 5.5a4 4 0 0 0 4.9 4.9L21 12l-9 9-3-3 9-9"/><path d="M9.5 5.5 7 3 3 7l2.5 2.5"/>',
+  pen: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+  box: '<path d="M4 8 12 4l8 4v9l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v9"/>',
 };
-export function icon(name) {
+export function icon(name, cls = '') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-  s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  if (cls) s.setAttribute('class', cls);
+  s.setAttribute('stroke-width', '1.75'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
   s.setAttribute('aria-hidden', 'true');
   s.innerHTML = ICONS[name] || '';
   return s;
@@ -60,6 +97,8 @@ function wireSheet(d) {
   if (sheetWired) return;
   sheetWired = true;
   d.addEventListener('close', () => {
+    // the close event arrives a moment later: if a new sheet opened meanwhile, it is not ours to clear
+    if (d.open) return;
     runGone();
     // stop media, free memory
     document.getElementById('sheetBody').replaceChildren();
@@ -75,14 +114,17 @@ function wireSheet(d) {
 let sheetGen = 0;
 let goneFns = [];
 const runGone = () => { const f = goneFns; goneFns = []; for (const fn of f) { try { fn(); } catch (e) { console.warn(e); } } };
-export function openSheet(title) {
+export function openSheet(title, sub = '') {
   runGone(); // the previous view (if any) is being replaced
   const gen = ++sheetGen;
   const d = document.getElementById('sheet');
   wireSheet(d);
-  document.getElementById('sheetTitle').textContent = title;
+  document.getElementById('sheetTitle').textContent = tr(title);
+  const subEl = document.getElementById('sheetSub');
+  if (subEl) { subEl.textContent = sub; subEl.hidden = !sub; }
   const body = document.getElementById('sheetBody');
   body.replaceChildren();
+  while (sheetUrls.length) URL.revokeObjectURL(sheetUrls.pop()); // previous view's previews
   body.scrollTop = 0;
   if (!d.open) d.showModal();
   const alive = () => gen === sheetGen && d.open;
@@ -95,8 +137,8 @@ export function openSheet(title) {
 /** Ask for a value (password etc). Resolves to the string or null. */
 export function ask(message, { label = '암호', type = 'password', value = '' } = {}) {
   const d = document.getElementById('ask');
-  document.getElementById('askMsg').textContent = message;
-  document.getElementById('askLabel').textContent = label;
+  document.getElementById('askMsg').textContent = tr(message);
+  document.getElementById('askLabel').textContent = tr(label);
   const inp = document.getElementById('askInput');
   inp.type = type; inp.value = value;
   return new Promise(res => {

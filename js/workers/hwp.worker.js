@@ -60,6 +60,11 @@ async function drawMissing(ch) {
   return { png, ratio: c.width / S };
 }
 
+/** The parser is shared with hwp-mcp: drop its MCP tool hints and dashes. tests/i18n-keys.mjs applies the same. */
+function hwpMessage(m) {
+  return m.replace(/\s*\(hwp_[^)]*\)/g, '').replace(/한글 프로그램으로 열어야 합니다/, '한글 프로그램에서 열어 일반 문서로 저장한 뒤 다시 넣어 주세요').replace(/ — /g, '. ');
+}
+
 async function parse(id, bytes) {
   const p = await python(id);
   say(id, 0.3, '문서 읽는 중…');
@@ -73,7 +78,7 @@ except hwp_fast.HwpError as _e:
 _r`);
     const r = JSON.parse(json);
     // the parser is shared with hwp-mcp; drop its MCP tool hints, which mean nothing here
-    if (!r.ok) throw new Error(r.error.replace(/\s*\(hwp_[^)]*\)/g, '').replace(/한글 프로그램으로 열어야 합니다/, '한글 프로그램에서 열어 일반 문서로 저장한 뒤 다시 넣어 주세요'));
+    if (!r.ok) throw new Error(hwpMessage(r.error));
     return r.doc;
   } finally {
     try { p.FS.unlink('/tmp/in.hwp'); } catch { /* ignore */ }

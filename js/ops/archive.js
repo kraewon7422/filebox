@@ -8,7 +8,8 @@ import { humanSize, splitName } from '../core/bytes.js';
 import { writeZip } from '../core/zip.js';
 import { detect } from '../core/detect.js';
 import { sevenZipClient } from '../lib/sevenzip-client.js';
-import { h, icon, downloadBlob } from '../ui.js';
+import { h, text, raw, icon, downloadBlob } from '../ui.js';
+import { t } from '../i18n.js';
 import { renderPreview } from './basic.js';
 
 setSevenZip(sevenZipClient);
@@ -75,7 +76,7 @@ function riskOf(a) {
 defineAnnotator(annotateArchive);
 async function annotateArchive(it, env) {
   if (isLaterPart(it)) {
-    it.flags = [['info', `나눠진 압축의 ${splitPart(it).n}번째 조각 — 첫 조각과 같이 두세요`]];
+    it.flags = [['info', `분할 압축 ${splitPart(it).n}번째 조각. 첫 조각과 함께 넣기`]];
     // a part arrived after the first one: check the first part again so its flag stops asking
     const me = splitPart(it);
     const first = env?.items?.().find(o => { const p = splitPart(o); return p && p.n === 1 && p.kind === me.kind && p.base === me.base; });
@@ -139,13 +140,13 @@ const fileEntries = (a, r, skipDanger) => a.entries.filter(e => !e.isDir && !e.i
 
 /* ───────── unpack everything (recipe-friendly) ───────── */
 defineOp({
-  id: 'unpack', group: '압축', title: '압축 풀기',
-  desc: 'zip · 7z · rar · tar · gz · cab · iso … 안을 미리 보고, 필요한 것만 고르고, 위험한 파일은 걸러서 꺼내요.',
+  id: 'unpack', group: '압축', icon: 'unpack', title: '압축 풀기',
+  desc: 'ZIP, 7Z, RAR, ALZ, EGG 등. 골라서 꺼내기',
   // a whole split set may be selected: later parts ride along with the first one
   accepts: items => items.some(it => canOpen(it.det) && !isLaterPart(it)) && items.every(it => canOpen(it.det) || isLaterPart(it)),
   suggest: items => items.every(it => it.det.kind === 'archive' || isLaterPart(it)),
   params: [
-    { key: 'skipDanger', label: '위험한 파일은 빼고 풀기', type: 'checkbox', default: true, help: '문서로 위장한 실행 파일, 압축 밖으로 나가는 경로 같은 것들이에요.' },
+    { key: 'skipDanger', label: '위험한 파일은 빼고 풀기', type: 'checkbox', default: true, help: '위장한 실행 파일, 압축 밖으로 나가는 경로' },
     { key: 'password', label: '암호 (있으면)', type: 'password', default: '' },
   ],
   async view(items, ctx) { return browse(items.find(it => !isLaterPart(it)), ctx); },
@@ -191,8 +192,8 @@ async function extractWithPassword(a, entries, password, ctx, onProgress) {
 
 /* ───────── repack with fixed (UTF-8) names ───────── */
 defineOp({
-  id: 'repack-utf8', group: '압축', title: '이름 고쳐 다시 묶기',
-  desc: '깨진 한글 파일 이름(CP949·맥 자소 분리)을 고쳐서, 어디서 열어도 안 깨지는 ZIP으로 다시 묶어요. rar·7z도 ZIP으로 바꿀 수 있어요.',
+  id: 'repack-utf8', group: '압축', icon: 'rename', title: '이름 고쳐 다시 압축',
+  desc: '깨진 한글 파일 이름을 고친 ZIP으로',
   accepts: items => items.length === 1 && canOpen(items[0].det),
   suggest: items => (items[0].meta?.repaired || 0) > 0,
   params: [
@@ -220,7 +221,7 @@ const showBidi = s => s.replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, c =
 
 /* ───────── the archive browser sheet ───────── */
 async function browse(it, ctx) {
-  const { body, close, alive } = ctx.sheet(`${it.name} — 압축 안 보기`);
+  const { body, close, alive } = ctx.sheet('압축 내용', it.name);
   wireCancel(ctx);
   body.append(h('p.hint', '목록을 읽는 중…'));
   let a;
@@ -241,12 +242,13 @@ async function browse(it, ctx) {
     h('b', { ok: '위험 요소를 찾지 못했어요', info: '참고할 점이 있어요', warn: '주의해서 여세요', danger: '위험한 파일이 있어요' }[r.level]),
     r.summary.length ? h('ul', r.summary.map(([l, m]) => h('li', { class: l }, m))) : null);
   const facts = h('dl.kv',
-    h('dt', '형식'), h('dd', `${it.det.label} (${a.type})`),
-    h('dt', '파일'), h('dd', `${files.length.toLocaleString()}개 · 풀면 ${humanSize(r.totals.usize)}${Number.isFinite(r.totals.ratio) && r.totals.ratio > 0 ? ` · 압축률 ${r.totals.ratio.toFixed(1)}배` : ''}`),
+    h('dt', '형식'), h('dd', it.det.label, ` (${a.type})`),
+    h('dt', '파일'), h('dd', t('파일 {0}개 · 풀면 {1}', { 0: files.length.toLocaleString(), 1: humanSize(r.totals.usize) }),
+      Number.isFinite(r.totals.ratio) && r.totals.ratio > 0 ? ` · ${t('압축률 {0}배', { 0: r.totals.ratio.toFixed(1) })}` : null),
     repaired.length ? [h('dt', '한글 이름'), h('dd', h('span.flag.ok', `${repaired.length}개 복구`), ' ',
-      encs.filter(x => ENC_LABEL[x]).map(x => `${ENC_LABEL[x]}로 저장된 이름`).join(', '), nfd ? ` 맥에서 자소가 분리된 이름 ${nfd}개` : '')] : null,
+      encs.filter(x => ENC_LABEL[x]).map(x => t('{0}로 저장된 이름', { 0: t(ENC_LABEL[x]) })).join(', '), nfd ? t(' 맥에서 자소가 분리된 이름 {0}개', { 0: nfd }) : '')] : null,
     a.encrypted ? [h('dt', '암호'), h('dd', '암호 걸린 파일이 있어요. 꺼낼 때 물어볼게요.')] : null,
-    a.comment ? [h('dt', '설명'), h('dd', a.comment)] : null,
+    a.comment ? [h('dt', '설명'), h('dd', text(a.comment))] : null,
   );
 
   // toolbar
@@ -259,7 +261,7 @@ async function browse(it, ctx) {
     search, count);
 
   const listEl = h('ul.alist.scroll', { role: 'list' });
-  const pv = h('div.apreview.preview');
+  const pv = h('div.apreview.preview', { dataset: { hint: t('눈 모양 단추를 누르면 여기서 미리 볼 수 있어요.') } });
   const out1 = h('button.btn.primary', { type: 'button', onclick: () => takeOut() });
   const out2 = h('button.btn', { type: 'button', onclick: () => takeOut(true) }, '고른 것 ZIP으로 받기');
   body.replaceChildren(banner, facts, bar, h('div.agrid', listEl, pv), h('div.row-end.afoot', out2, out1));
@@ -274,27 +276,27 @@ async function browse(it, ctx) {
     if (vis.length > shown.length) listEl.append(h('li.more', `…그리고 ${vis.length - shown.length}개 더 (이름으로 찾아 보세요)`));
     if (!vis.length) listEl.append(h('li.more', '찾는 이름이 없어요.'));
     const bytes = [...sel].reduce((s, e) => s + e.usize, 0);
-    count.textContent = `${sel.size.toLocaleString()}개 고름 · ${humanSize(bytes)}`;
-    out1.textContent = `고른 ${sel.size.toLocaleString()}개 작업대로 꺼내기`;
+    count.textContent = t('{0}개 고름 · {1}', { 0: sel.size.toLocaleString(), 1: humanSize(bytes) });
+    out1.textContent = t('고른 {0}개 작업대로 꺼내기', { 0: sel.size.toLocaleString() });
     out1.disabled = out2.disabled = sel.size === 0;
   }
   function row(e) {
     const risk = r.perEntry.get(e.path);
     const { dir, base } = splitName(showBidi(e.path));
-    const cb = h('input', { type: 'checkbox', checked: sel.has(e), 'aria-label': `${e.path} 고르기`,
+    const cb = h('input', { type: 'checkbox', checked: sel.has(e), 'aria-label': raw(t('{0} 고르기', { 0: e.path })),
       onchange: ev => { ev.target.checked ? sel.add(e) : sel.delete(e); drawList(); } });
     return h('li.arow', { class: risk ? `arow ${risk.level}` : 'arow' },
       cb,
-      h('div.apath', dir ? h('span.adir', dir) : null, h('span.abase', base),
+      h('div.apath', dir ? h('span.adir', text(dir)) : null, h('span.abase', text(base)),
         e.repaired ? h('span.flag.ok', '이름 복구') : null, e.encrypted ? h('span.flag', '암호') : null,
         risk ? risk.reasons.map(x => h(`span.flag${risk.level === 'danger' ? '.danger' : ''}`, x)) : null),
       h('span.asize', humanSize(e.usize)),
-      h('button.icon-btn', { type: 'button', title: '미리보기', 'aria-label': `${e.path} 미리보기`, onclick: () => peek(e) }, icon('eye')));
+      h('button.icon-btn', { type: 'button', title: '미리보기', 'aria-label': raw(t('{0} 미리보기', { 0: e.path })), onclick: () => peek(e) }, icon('eye')));
   }
   async function peek(e) {
     const my = ++peekSeq;
     const stale = () => my !== peekSeq;
-    pv.replaceChildren(h('p.hint', `${e.path} 꺼내는 중…`));
+    pv.replaceChildren(h('p.hint', raw(t('{0} 꺼내는 중…', { 0: e.path }))));
     if (e.usize > 80 * 2 ** 20) { pv.replaceChildren(h('p.hint', '80 MB가 넘는 파일은 꺼낸 다음 작업대에서 보세요.')); return; }
     // a solid archive has to decode everything to reach one file
     const solidTotal = a.solid ? a.entries.reduce((s, x) => s + (x.usize || 0), 0) : 0;
@@ -305,7 +307,7 @@ async function browse(it, ctx) {
       const blob = new Blob([m.get(e)]);
       const name = splitName(e.path).base;
       const det = await detect(blob, name);
-      pv.replaceChildren(h('h3.apv-title', name), h('p.hint', `${det.label} · ${humanSize(blob.size)}`));
+      pv.replaceChildren(h('h3.apv-title', text(name)), h('p.hint', t(det.label), ` · ${humanSize(blob.size)}`));
       await renderPreview({ name, blob, det }, pv);
     } catch (err) { if (!stale()) pv.replaceChildren(h('p.flag.danger', err.message)); }
   }
@@ -313,7 +315,7 @@ async function browse(it, ctx) {
     const pick = files.filter(e => sel.has(e));
     if (!asZip && pick.length > TRAY_LIMIT) {
       const go = await ctx.ask(`${pick.length.toLocaleString()}개는 작업대에 올리기엔 많아요. 그래도 올릴까요? (취소하면 ZIP으로 받아요)`, { label: '"올리기"라고 쓰면 올려요', type: 'text' });
-      if (go !== '올리기') asZip = true;
+      if (!['올리기', 'add'].includes(String(go ?? '').trim().toLowerCase())) asZip = true;
     }
     out1.disabled = out2.disabled = true;
     ctx.progress(0, '꺼내는 중…');

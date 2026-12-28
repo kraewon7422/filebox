@@ -1,4 +1,4 @@
-// 한글·문서 tools: HWP/HWPX → PDF / text / Markdown, plain text → PDF.
+// 문서 tools: HWP/HWPX → PDF / text / Markdown, plain text → PDF.
 // The HWP parser is our own Python module (js/py/hwp_fast.py) running on Pyodide in a worker.
 import { defineOp, all, isExt, checkCancel } from './registry.js';
 import { hwpClient } from '../lib/hwp-client.js';
@@ -13,7 +13,7 @@ const FONT = { key: 'fontSize', label: '글자 크기 (pt)', type: 'number', def
 const NUMS = { key: 'pageNumbers', label: '쪽 번호 넣기', type: 'checkbox', default: true };
 
 function noteOf(r, extra = '') {
-  const bits = [`${r.pages}쪽`];
+  const bits = [`총 ${r.pages}쪽`];
   const miss = r.missing.reduce((s, [, n]) => s + n, 0);
   const img = r.imaged.reduce((s, [, n]) => s + n, 0);
   if (img) bits.push(`특수 글자 ${img}개는 그림으로 넣음`);
@@ -25,8 +25,8 @@ function noteOf(r, extra = '') {
 const wireCancel = ctx => ctx.signal?.addEventListener('abort', () => hwpClient.abort(), { once: true });
 
 defineOp({
-  id: 'hwp-to-pdf', group: '한글·문서', title: '한글 → PDF',
-  desc: '한글 프로그램 없이 .hwp/.hwpx를 PDF로 바꿔요. 글자·표·각주는 빠짐없이 옮기고, 쪽 모양은 깔끔한 기본 양식으로 다시 짜요.',
+  id: 'hwp-to-pdf', group: '문서', icon: 'docpdf', title: 'HWP → PDF',
+  desc: '한글 프로그램 없이 PDF로 변환',
   accepts: items => all(items, isHwp),
   suggest: () => true,
   params: [PAGE, FONT, NUMS, { key: 'includeHeaders', label: '머리말·꼬리말도 넣기', type: 'checkbox', default: false }],
@@ -75,8 +75,8 @@ function docToText(doc, fmt) {
 }
 
 defineOp({
-  id: 'hwp-to-text', group: '한글·문서', title: '한글 → 글자만 (TXT·MD)',
-  desc: '한글 문서의 글자와 표를 텍스트나 마크다운으로 뽑아요. 복사·검색·AI에 넣기 좋아요.',
+  id: 'hwp-to-text', group: '문서', icon: 'text', title: 'HWP → 텍스트',
+  desc: '글자와 표를 TXT 또는 MD로',
   accepts: items => all(items, isHwp),
   params: [
     { key: 'format', label: '형식', type: 'select', default: 'md', options: [['md', '마크다운 (.md, 표 유지)'], ['txt', '텍스트 (.txt)']] },
@@ -98,8 +98,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'text-to-pdf', group: '한글·문서', title: '텍스트 → PDF',
-  desc: '.txt·.md 같은 글 파일을 한글 글꼴로 깔끔한 PDF로 만들어요. EUC-KR(CP949) 파일도 알아서 읽어요.',
+  id: 'text-to-pdf', group: '문서', icon: 'docpdf', title: '텍스트 → PDF',
+  desc: 'TXT, MD를 PDF로. EUC-KR 파일 지원',
   accepts: items => all(items, isExt('txt')) && items.every(it => it.blob.size < 20 * 2 ** 20),
   params: [PAGE, FONT, NUMS],
   async run(items, p, ctx) {

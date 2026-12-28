@@ -42,20 +42,20 @@ export function scanEntries(entries, meta = {}) {
     }
     if (/\s{5,}\.[a-z0-9]+$/i.test(base)) flag(e, 'danger', '공백으로 진짜 확장자를 숨긴 이름');
     if (ARCHIVE.has(last)) nested++;
-    if (e.isLink) flag(e, 'info', `링크(${e.linkTarget || '?'}) — 내용 없이 건너뛰어요`);
+    if (e.isLink) flag(e, 'info', `링크(${e.linkTarget || '?'}), 건너뜀`);
     if (e.encrypted) encrypted++;
     const ratio = e.csize > 0 ? e.usize / e.csize : 0;
-    if (ratio > 1000 && e.usize > 50 * 2 ** 20) flag(e, 'danger', `압축률 ${Math.round(ratio)}배 — 압축 폭탄 의심`);
+    if (ratio > 1000 && e.usize > 50 * 2 ** 20) flag(e, 'danger', `압축률 ${Math.round(ratio)}배, 압축 폭탄 의심`);
     else if (ratio > 200 && e.usize > 200 * 2 ** 20) flag(e, 'warn', `압축률 ${Math.round(ratio)}배로 매우 높아요`);
     if (p.length > 240) flag(e, 'warn', '경로가 너무 길어서 Windows에서 못 만들 수 있어요');
   }
   const totalRatio = csize > 0 ? usize / csize : 0;
-  if (meta.overlaps > 0) summary.push(['danger', `항목 ${meta.overlaps}개가 같은 데이터를 겹쳐 써요 — 겹침형 압축 폭탄의 특징이에요`]);
-  if (usize > 8 * 2 ** 30 || (totalRatio > 1000 && usize > 1 * 2 ** 30)) summary.push(['danger', `다 풀면 ${(usize / 2 ** 30).toFixed(1)} GB — 압축 폭탄일 수 있어요`]);
+  if (meta.overlaps > 0) summary.push(['danger', `항목 ${meta.overlaps}개가 같은 데이터를 겹쳐 씀. 겹침형 압축 폭탄`]);
+  if (usize > 8 * 2 ** 30 || (totalRatio > 1000 && usize > 1 * 2 ** 30)) summary.push(['danger', `다 풀면 ${(usize / 2 ** 30).toFixed(1)} GB, 압축 폭탄 의심`]);
   else if (usize > 2 * 2 ** 30) summary.push(['warn', `다 풀면 ${(usize / 2 ** 30).toFixed(1)} GB예요. 필요한 파일만 고르세요`]);
   if (files > 20000) summary.push(['warn', `파일이 ${files.toLocaleString()}개나 돼요`]);
   if (traversal) summary.push(['danger', `압축 밖으로 빠져나가려는 경로 ${traversal}개 (안전하게 고쳐서 풀어요)`]);
-  if (execs) summary.push(['warn', `실행 파일 ${execs}개 — 보낸 사람을 믿을 수 있을 때만 여세요`]);
+  if (execs) summary.push(['warn', `실행 파일 ${execs}개. 믿을 수 있는 파일만 실행`]);
   if (nested) summary.push(['info', `압축 안에 압축이 ${nested}개 있어요`]);
   if (encrypted) summary.push(['info', `암호 걸린 파일 ${encrypted}개`]);
   for (const [, v] of perEntry) if (v.level === 'danger' && !summary.some(s => s[0] === 'danger')) summary.push(['danger', '위험한 파일이 섞여 있어요']);

@@ -3,18 +3,18 @@ import { defineOp, all, checkCancel } from './registry.js';
 import { extMismatch, KIND_LABEL } from '../core/detect.js';
 import { humanSize, sha256Hex, withExt, readAt } from '../core/bytes.js';
 import { writeZip } from '../core/zip.js';
-import { h, readText, previewUrl } from '../ui.js';
+import { h, readText, previewUrl, text, raw } from '../ui.js';
 
 defineOp({
-  id: 'inspect', group: '살펴보기', title: '파일 탐정 · 미리보기',
-  desc: '이름이 아니라 내용을 보고 진짜 형식을 알려 주고, 안을 미리 보여 줘요.',
+  id: 'inspect', group: '정보', icon: 'info', title: '파일 정보',
+  desc: '내용으로 실제 형식 확인, 미리보기',
   accepts: items => items.length === 1,
   async view([it], ctx) {
-    const { body } = ctx.sheet(it.name);
+    const { body, alive } = ctx.sheet('파일 정보', it.name);
     const d = it.det;
     const mm = extMismatch(it.name, d);
     const kv = h('dl.kv',
-      h('dt', '진짜 형식'), h('dd', `${d.label}${d.ext ? ` (.${d.ext})` : ''}`),
+      h('dt', '진짜 형식'), h('dd', d.label, d.ext ? ` (.${d.ext})` : null),
       h('dt', '종류'), h('dd', KIND_LABEL[d.kind] || d.kind),
       h('dt', '크기'), h('dd', `${humanSize(it.blob.size)} (${it.blob.size.toLocaleString()} 바이트)`),
       d.detail ? [h('dt', '세부'), h('dd', d.detail)] : null,
@@ -22,9 +22,11 @@ defineOp({
       h('dt', '첫 바이트'), h('dd', h('code', [...await readAt(it.blob, 0, 16)].map(x => x.toString(16).padStart(2, '0')).join(' '))),
       h('dt', 'SHA-256'), h('dd', h('code#sha', it.blob.size > 512 * 2 ** 20 ? '(512 MB 넘는 파일은 생략)' : '계산 중…')),
     );
+    if (!alive()) return; // another window opened while reading
     const pv = h('div.preview');
     body.append(kv, pv);
-    if (it.blob.size <= 512 * 2 ** 20) sha256Hex(it.blob).then(x => { const el = body.querySelector('#sha'); if (el) el.textContent = x; });
+    const sha = kv.querySelector('#sha');
+    if (it.blob.size <= 512 * 2 ** 20) sha256Hex(it.blob).then(x => { sha.textContent = x; });
     await renderPreview(it, pv);
   },
 });
@@ -36,22 +38,22 @@ export async function renderPreview(it, el) {
   for (const p of PREVIEWERS) if (p.accepts(it)) return p.render(it, el);
   const url = () => previewUrl(new Blob([it.blob], { type: d.mime }));
   if (d.kind === 'image' && ['png', 'jpg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif'].includes(d.ext)) {
-    el.append(h('img', { src: url(), alt: it.name }));
+    el.append(h('img', { src: url(), alt: raw(it.name) }));
   } else if (d.kind === 'video' && ['mp4', 'webm', 'mov', 'ogv', 'mkv'].includes(d.ext)) {
     el.append(h('video', { src: url(), controls: true }));
   } else if (d.kind === 'audio' && ['mp3', 'wav', 'ogg', 'opus', 'flac', 'm4a', 'aac'].includes(d.ext)) {
     el.append(h('audio', { src: url(), controls: true }));
   } else if (d.kind === 'text') {
-    const t = await readText(it.blob, 128 * 1024);
-    el.append(h('pre', t + (it.blob.size > 128 * 1024 ? '\n…(앞부분만 보여 줘요)' : '')));
+    const body = await readText(it.blob, 128 * 1024);
+    el.append(h('pre', text(body), it.blob.size > 128 * 1024 ? '\n…(앞부분만 보여 줘요)' : null));
   } else {
     el.append(h('p.hint', '이 형식은 미리보기가 없어요. 맞는 도구를 오른쪽에서 골라 보세요.'));
   }
 }
 
 defineOp({
-  id: 'fix-ext', group: '살펴보기', title: '확장자 바로잡기',
-  desc: '내용과 맞지 않는 확장자를 진짜 형식으로 고친 사본을 만들어요.',
+  id: 'fix-ext', group: '정보', icon: 'tag', title: '확장자 고치기',
+  desc: '실제 형식에 맞는 확장자로 사본 만들기',
   accepts: items => all(items, it => !!extMismatch(it.name, it.det)),
   suggest: () => true,
   async run(items) {
@@ -60,12 +62,12 @@ defineOp({
 });
 
 defineOp({
-  id: 'pack-zip', group: '압축', title: 'ZIP으로 묶기',
-  desc: '고른 파일을 ZIP 하나로 묶어요. 한글 이름이 어디서 열어도 안 깨지게 UTF-8 표시를 붙여요.',
+  id: 'pack-zip', group: '압축', icon: 'zip', title: 'ZIP으로 압축',
+  desc: '고른 파일을 ZIP 하나로, 한글 이름 깨짐 방지',
   accepts: items => items.length >= 1 && items.every(it => it.blob.size < 3.5 * 2 ** 30),
   params: [
     { key: 'name', label: '묶음 이름', type: 'text', default: '묶음.zip' },
-    { key: 'password', label: '암호 (비우면 없음)', type: 'password', default: '', help: '전통 ZIP 암호예요. 어디서나 열리지만 아주 강하진 않아요.' },
+    { key: 'password', label: '암호 (비우면 없음)', type: 'password', default: '', help: 'ZipCrypto 방식. 어디서나 열리지만 보안은 약함' },
   ],
   async run(items, p, ctx) {
     const total = items.reduce((s, it) => s + it.blob.size, 0);

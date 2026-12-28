@@ -4,7 +4,8 @@ import { defineOp, defineAnnotator, all, one, isExt, checkCancel } from './regis
 import * as P from '../core/pdfops.js';
 import { withExt, splitName, humanSize } from '../core/bytes.js';
 import { PasswordError } from '../core/zip.js';
-import { h, toast } from '../ui.js';
+import { h, toast, raw } from '../ui.js';
+import { t } from '../i18n.js';
 
 const isPdf = isExt('pdf');
 const IMG_IN = ['jpg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic'];
@@ -49,8 +50,8 @@ const pagesOf = (spec, count) => spec?.trim() ? P.parsePages(spec, count) : null
 
 /* ───────── merge / split / organise ───────── */
 defineOp({
-  id: 'pdf-merge', group: 'PDF', title: 'PDF 합치기',
-  desc: '고른 PDF와 사진을 고른 순서대로 하나의 PDF로 합쳐요.',
+  id: 'pdf-merge', group: 'PDF', icon: 'merge', title: 'PDF 합치기',
+  desc: '여러 PDF와 이미지를 고른 순서대로 한 파일로',
   accepts: items => items.length >= 2 && all(items, it => isPdf(it) || isImg(it)) && items.some(isPdf),
   suggest: items => items.filter(isPdf).length >= 2,
   params: [{ key: 'imagePage', label: '사진 쪽 크기', type: 'select', default: 'A4', options: [['A4', 'A4에 맞추기'], ['fit', '사진 크기 그대로']] }],
@@ -67,8 +68,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'pdf-split', group: 'PDF', title: 'PDF 나누기',
-  desc: '한 쪽씩, N쪽씩, 또는 원하는 범위대로 여러 PDF로 나눠요.',
+  id: 'pdf-split', group: 'PDF', icon: 'split', title: 'PDF 나누기',
+  desc: '1쪽씩, N쪽씩, 범위 지정',
   accepts: items => one(items, isPdf),
   params: [
     { key: 'mode', label: '나누는 방법', type: 'select', default: 'each', options: [['each', '한 쪽씩'], ['every', 'N쪽씩'], ['ranges', '범위 직접 적기']] },
@@ -81,13 +82,13 @@ defineOp({
     const groups = P.splitGroups(n, { mode: p.mode, every: p.every, ranges: p.ranges });
     const files = await P.split(b, groups);
     const label = g => g.length === 1 ? `${g[0] + 1}쪽` : `${g[0] + 1}-${g[g.length - 1] + 1}쪽`;
-    return files.map(f => pdfOut(`${stem(it)}_${label(f.pages)}.pdf`, f.bytes, `${f.pages.length}쪽`));
+    return files.map(f => pdfOut(`${stem(it)}_${label(f.pages)}.pdf`, f.bytes, `총 ${f.pages.length}쪽`));
   },
 });
 
 defineOp({
-  id: 'pdf-organize', group: 'PDF', title: '쪽 정리 (순서·회전·삭제)',
-  desc: '쪽을 미리보기로 보면서 순서를 바꾸고, 돌리고, 지워요. 쪽 번호를 적어서 한 번에 할 수도 있어요.',
+  id: 'pdf-organize', group: 'PDF', icon: 'pages', title: '쪽 편집',
+  desc: '순서 바꾸기, 회전, 삭제',
   accepts: items => one(items, isPdf),
   suggest: () => true,
   params: [
@@ -99,13 +100,13 @@ defineOp({
     const n = (await P.info(b)).pages;
     const keep = pagesOf(p.order, n) || [...Array(n).keys()];
     const out = await P.organize(b, keep.map(from => ({ from, rotate: Number(p.rotate) })));
-    return [pdfOut(`${stem(it)}_정리.pdf`, out, `${keep.length}쪽`)];
+    return [pdfOut(`${stem(it)}_정리.pdf`, out, `총 ${keep.length}쪽`)];
   },
   view: organizeView,
 });
 
 async function organizeView([it], ctx) {
-  const { body, close, alive, onGone } = ctx.sheet(`${it.name} — 쪽 정리`);
+  const { body, close, alive, onGone } = ctx.sheet('쪽 편집', it.name);
   body.append(h('p.hint', '쪽을 그리는 중…'));
   const b = await bytesOf(it);
   const J = await lazy.pdfjs();
@@ -162,7 +163,7 @@ async function organizeView([it], ctx) {
   }
   function draw() {
     grid.replaceChildren(...plan.map(card));
-    count.textContent = `${plan.length}쪽 남음 (원래 ${n}쪽)`;
+    count.textContent = t('{0}쪽 남음 (원래 {1}쪽)', { 0: plan.length, 1: n });
     save.disabled = saving || !plan.length;
   }
   draw();
@@ -180,7 +181,7 @@ async function organizeView([it], ctx) {
     saving = true; save.disabled = true;
     try {
       const out = await P.organize(b, plan);
-      await ctx.add([pdfOut(`${stem(it)}_정리.pdf`, out, `${plan.length}쪽`)], it.name);
+      await ctx.add([pdfOut(`${stem(it)}_정리.pdf`, out, `총 ${plan.length}쪽`)], it.name);
       toast('정리한 PDF가 작업대에 올라갔어요.');
       close();
     } catch (e) { toast(e.message, 'err'); saving = false; save.disabled = !plan.length; }
@@ -189,8 +190,8 @@ async function organizeView([it], ctx) {
 
 /* ───────── size ───────── */
 defineOp({
-  id: 'pdf-compress', group: 'PDF', title: '용량 맞추기',
-  desc: '"10MB 이하"처럼 목표를 정하면 그 안에 들어오게 줄여요. 먼저 화질 손실 없이 줄여 보고, 그래도 크면 쪽을 사진으로 바꿔 화질을 조절해요.',
+  id: 'pdf-compress', group: 'PDF', icon: 'shrink', title: 'PDF 용량 줄이기',
+  desc: '정한 MB 이하로. 무손실 먼저 시도',
   accepts: items => all(items, isPdf),
   suggest: items => items.some(it => it.blob.size > 5e6),
   params: [
@@ -246,8 +247,8 @@ export async function rasterFit(bytes, target, { gray = false, ctx, name = '' } 
 }
 
 defineOp({
-  id: 'pdf-gray', group: 'PDF', title: '흑백 PDF',
-  desc: '컬러 PDF를 흑백으로 바꿔요. 인쇄용이나 용량 줄일 때 좋아요. (쪽을 그림으로 다시 그려서 글자 선택은 안 돼요)',
+  id: 'pdf-gray', group: 'PDF', icon: 'contrast', title: '흑백 변환',
+  desc: '컬러 PDF를 흑백 이미지 PDF로',
   accepts: items => all(items, isPdf),
   params: [{ key: 'dpi', label: '선명도 (dpi)', type: 'select', default: '150', options: [['100', '100 (작게)'], ['150', '150 (보통)'], ['200', '200 (선명)'], ['300', '300 (인쇄)']] }],
   async run(items, p, ctx) {
@@ -273,8 +274,8 @@ defineOp({
 
 /* ───────── marks ───────── */
 defineOp({
-  id: 'pdf-numbers', group: 'PDF', title: '쪽 번호 넣기',
-  desc: '모든 쪽에 쪽 번호를 찍어요. 위치와 모양을 고를 수 있어요.',
+  id: 'pdf-numbers', group: 'PDF', icon: 'hash', title: '쪽 번호',
+  desc: '위치, 모양, 시작 번호 지정',
   accepts: items => all(items, isPdf),
   params: [
     { key: 'position', label: '위치', type: 'select', default: 'bottom-center', options: [['bottom-center', '아래 가운데'], ['bottom-right', '아래 오른쪽'], ['bottom-left', '아래 왼쪽'], ['top-center', '위 가운데'], ['top-right', '위 오른쪽']] },
@@ -295,8 +296,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'pdf-watermark', group: 'PDF', title: '워터마크',
-  desc: '"대외비", "초안" 같은 글자를 쪽 위에 비스듬히 흐리게 찍어요.',
+  id: 'pdf-watermark', group: 'PDF', icon: 'stamp', title: '워터마크',
+  desc: '대외비, 초안 같은 글자를 흐리게',
   accepts: items => all(items, isPdf),
   params: [
     { key: 'text', label: '글자', type: 'text', default: '대외비' },
@@ -322,8 +323,8 @@ defineOp({
 
 /* ───────── lock / unlock / repair ───────── */
 defineOp({
-  id: 'pdf-lock', group: 'PDF', title: 'PDF 암호 걸기',
-  desc: '열 때 암호를 묻게 해요 (AES-256). 인쇄·복사·수정을 막을 수도 있어요.',
+  id: 'pdf-lock', group: 'PDF', icon: 'lock', title: '암호 설정',
+  desc: 'AES-256 암호, 인쇄와 복사 제한',
   accepts: items => all(items, isPdf),
   params: [
     { key: 'user', label: '여는 암호', type: 'password', default: '' },
@@ -353,11 +354,11 @@ defineOp({
 });
 
 defineOp({
-  id: 'pdf-unlock', group: 'PDF', title: 'PDF 암호 풀기',
-  desc: '암호를 아는 PDF에서 암호를 없애요. 인쇄·복사 제한도 함께 풀려요.',
+  id: 'pdf-unlock', group: 'PDF', icon: 'unlock', title: '암호 해제',
+  desc: '아는 암호로 잠금과 제한 풀기',
   accepts: items => all(items, isPdf),
   suggest: items => items.some(it => it.meta?.pdfEncrypted),
-  params: [{ key: 'password', label: '암호 (제한만 걸린 PDF는 비워도 돼요)', type: 'password', default: '' }],
+  params: [{ key: 'password', label: '암호', type: 'password', default: '', help: '인쇄, 복사 제한만 걸린 PDF는 비워 두기' }],
   async run(items, p, ctx) {
     const { qpdf } = await lazy.qpdf();
     const out = [];
@@ -381,8 +382,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'pdf-repair', group: 'PDF', title: '망가진 PDF 고치기',
-  desc: '"파일이 손상됐다"며 안 열리는 PDF를 다시 짜 맞춰요. 덜 받아진 파일이나 잘못 저장된 파일에 잘 들어요.',
+  id: 'pdf-repair', group: 'PDF', icon: 'repair', title: 'PDF 복구',
+  desc: '손상돼서 열리지 않는 PDF 다시 맞추기',
   accepts: items => all(items, isPdf),
   suggest: items => items.some(it => it.meta?.pdfBroken),
   async run(items, p, ctx) {
@@ -398,8 +399,8 @@ defineOp({
 
 /* ───────── signature ───────── */
 defineOp({
-  id: 'pdf-sign', group: 'PDF', title: '서명·도장 찍기',
-  desc: '손가락이나 마우스로 서명을 그리거나 도장 사진을 골라서, 원하는 쪽 원하는 자리에 찍어요.',
+  id: 'pdf-sign', group: 'PDF', icon: 'pen', title: '서명 넣기',
+  desc: '직접 그린 서명이나 도장 이미지',
   accepts: items => (one(items, isPdf)) || (items.length === 2 && items.some(isPdf) && items.some(isImg)),
   view: signView,
 });
@@ -407,7 +408,7 @@ defineOp({
 async function signView(items, ctx) {
   const it = items.find(isPdf);
   const stampItem = items.find(isImg);
-  const { body, close, alive, onGone } = ctx.sheet(`${it.name} — 서명·도장`);
+  const { body, close, alive, onGone } = ctx.sheet('서명 넣기', it.name);
   body.append(h('p.hint', '여는 중…'));
   const b = await bytesOf(it);
   const J = await lazy.pdfjs();
@@ -447,7 +448,7 @@ async function signView(items, ctx) {
     h('div.siggrid',
       h('div',
         h('h3', '1. 서명 만들기'),
-        stampItem ? h('p.hint', `고른 그림 "${stampItem.name}"을 도장으로 써요. 아래에 직접 그리면 그 서명을 써요.`) : h('p.hint', '아래 칸에 서명을 그려요.'),
+        stampItem ? h('p.hint', raw(t('고른 그림 "{0}"을 도장으로 써요. 아래에 직접 그리면 그 서명을 써요.', { 0: stampItem.name }))) : h('p.hint', '아래 칸에 서명을 그려요.'),
         pad,
         h('div.abar', h('label.lbl', '펜 색 ', color), h('button.btn.small', { type: 'button', onclick: () => { pg.clearRect(0, 0, pad.width, pad.height); drawn = null; refresh(); } }, '지우기')),
         h('h3', '2. 자리 고르기'),
@@ -514,7 +515,8 @@ async function signView(items, ctx) {
       const png = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer());
       const pages = allPages.checked ? [...Array(n).keys()] : [pageNo - 1];
       const out = await P.stamp(b, png, { pages, box: { ...box } });
-      await ctx.add([pdfOut(`${stem(it)}_서명.pdf`, out, `${pages.length === 1 ? `${pages[0] + 1}쪽` : '모든 쪽'}에 서명`)], it.name);
+      const where = pages.length === 1 ? t('{0}쪽', { 0: pages[0] + 1 }) : t('모든 쪽');
+      await ctx.add([pdfOut(`${stem(it)}_서명.pdf`, out, t('{0}에 서명', { 0: where }))], it.name);
       toast('서명한 PDF가 작업대에 올라갔어요.');
       close();
     } catch (e) { toast(e.message, 'err'); }
@@ -539,8 +541,8 @@ function trim(c) {
 
 /* ───────── convert ───────── */
 defineOp({
-  id: 'pdf-to-images', group: 'PDF', title: 'PDF → 사진',
-  desc: '쪽마다 PNG나 JPG 사진으로 바꿔요.',
+  id: 'pdf-to-images', group: 'PDF', icon: 'image', title: 'PDF → 이미지',
+  desc: '쪽마다 PNG 또는 JPG',
   accepts: items => all(items, isPdf),
   params: [
     { key: 'format', label: '형식', type: 'select', default: 'png', options: [['png', 'PNG (선명)'], ['jpg', 'JPG (작게)']] },
@@ -571,8 +573,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'pdf-to-text', group: 'PDF', title: 'PDF → 글자 (TXT)',
-  desc: 'PDF 안의 글자를 꺼내 텍스트 파일로 만들어요. 스캔본처럼 글자가 그림인 PDF는 v4의 글자 인식(OCR)이 필요해요.',
+  id: 'pdf-to-text', group: 'PDF', icon: 'text', title: 'PDF → 텍스트',
+  desc: '글자를 TXT로. 스캔본은 OCR 필요',
   accepts: items => all(items, isPdf),
   async run(items, p, ctx) {
     const J = await lazy.pdfjs();
@@ -581,7 +583,7 @@ defineOp({
       const pages = await J.pdfText(await bytesOf(it), (i, n) => { checkCancel(ctx.signal); ctx.progress(i / n, `${it.name}: ${i}/${n}쪽`); });
       const text = pages.map((t, i) => `──── ${i + 1}쪽 ────\n${t}`).join('\n\n');
       const empty = pages.every(t => !t.trim());
-      out.push({ name: withExt(it.name, 'txt'), blob: new Blob([text], { type: 'text/plain;charset=utf-8' }), note: empty ? '글자를 못 찾음 (스캔본일 수 있어요)' : `${pages.length}쪽` });
+      out.push({ name: withExt(it.name, 'txt'), blob: new Blob([text], { type: 'text/plain;charset=utf-8' }), note: empty ? '글자를 못 찾음 (스캔본일 수 있어요)' : `총 ${pages.length}쪽` });
       if (empty) ctx.log(`${it.name}: 글자가 없어요. 스캔한 PDF라면 글자 인식(OCR)을 써 주세요.`, 'warn');
     }
     return out;
@@ -589,8 +591,8 @@ defineOp({
 });
 
 defineOp({
-  id: 'images-to-pdf', group: 'PDF', title: '사진 → PDF',
-  desc: '고른 사진들을 고른 순서대로 한 PDF로 묶어요. 아이폰 HEIC 사진도 돼요.',
+  id: 'images-to-pdf', group: 'PDF', icon: 'docpdf', title: '이미지 → PDF',
+  desc: '여러 장을 순서대로 한 파일로. HEIC 지원',
   accepts: items => all(items, isImg),
   suggest: items => items.length >= 2,
   params: [
@@ -606,7 +608,7 @@ defineOp({
       imgs.push(await embeddable(it, { maxSide: p.maxSide }));
     }
     const out = await P.imagesToPdf(imgs, { pageSize: p.pageSize, margin: p.margin });
-    return [pdfOut(`${stem(items[0])}${items.length > 1 ? `_외${items.length - 1}장` : ''}.pdf`, out, `${items.length}쪽`)];
+    return [pdfOut(`${stem(items[0])}${items.length > 1 ? `_외${items.length - 1}장` : ''}.pdf`, out, `총 ${items.length}쪽`)];
   },
 });
 
@@ -626,7 +628,7 @@ defineAnnotator(async it => {
   try {
     const r = await P.info(await bytesOf(it));
     it.meta = { ...it.meta, pdfPages: r.pages, pdfEncrypted: r.encrypted };
-    it.flags = [...(it.flags || []).filter(f => !f.pdf), Object.assign(r.encrypted ? ['warn', `암호가 걸린 PDF · ${r.pages}쪽`] : ['ok', `${r.pages}쪽`], { pdf: true })];
+    it.flags = [...(it.flags || []).filter(f => !f.pdf), Object.assign(r.encrypted ? ['warn', `암호 PDF · 총 ${r.pages}쪽`] : ['ok', `총 ${r.pages}쪽`], { pdf: true })];
   } catch {
     it.meta = { ...it.meta, pdfBroken: true };
     it.flags = [...(it.flags || []).filter(f => !f.pdf), Object.assign(['danger', '열리지 않는 PDF예요. "망가진 PDF 고치기"를 써 보세요.'], { pdf: true })];

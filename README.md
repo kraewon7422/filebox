@@ -1,0 +1,57 @@
+# 파일상자 (Filebox)
+
+브라우저에서 돌아가는 파일 도구 모음. 압축 풀기(ZIP, 7Z, RAR, ALZ, EGG 등), HWP를 PDF로, PDF와 이미지 도구.
+모든 처리는 이 기기의 브라우저 안에서 하고, 파일을 서버로 보내지 않습니다. 한 번 연 도구는 오프라인에서도 작동합니다.
+화면 언어: 한국어 / English (오른쪽 위 `한 | EN`).
+
+## 쓰는 사람
+
+설치할 것 없음. 아래 "실행"으로 띄운 주소를 크롬, 엣지, 웨일 등에서 열면 됩니다.
+
+## 개발 환경 준비 (처음 한 번)
+
+필요한 것:
+
+| 도구 | 확인한 버전 | 용도 |
+|---|---|---|
+| Node.js | 24 | 라이브러리 설치, `vendor/` 만들기, 테스트 |
+| Python + Pillow | 3.14 + Pillow 12 | 테스트용 샘플 파일 만들기, 로컬 서버 |
+| Google Chrome | 설치된 것 | 브라우저 테스트 (puppeteer-core가 사용) |
+
+```
+git clone <저장소> filebox
+cd filebox
+npm ci              # package-lock.json 그대로 설치 (약 15초)
+npm run vendor      # node_modules → vendor/ 로 앱이 쓰는 파일 복사 + fontkit 패치 (약 85MB)
+npm run samples     # 테스트 샘플 생성. HEIC 예제와 libarchive 테스트 파일은 GitHub에서 한 번 받아 samples/.cache에 둠
+```
+
+`vendor/`, `samples/generated/`, `samples/.cache/`는 git에 넣지 않습니다. 위 명령으로 언제든 다시 만들 수 있습니다.
+
+## 실행
+
+```
+npm run serve       # http://localhost:8790
+```
+
+## 테스트
+
+```
+npm test            # Node 단위 테스트
+npm run e2e         # 크롬으로 실제 화면 테스트 (스크린샷: tests/out/)
+node tests/e2e.mjs i18n    # 한 묶음만 (파일 이름 일부로 고름)
+node tests/i18n-keys.mjs   # 영어 번역이 빠진 문구 목록 (비어 있어야 정상)
+```
+
+## 폴더
+
+- `index.html`, `app.css`, `js/app.js`: 화면
+- `js/ops/`: 도구 (도구 하나 = `defineOp({...})` 하나)
+- `js/core/`: 형식 판별, ZIP/TAR/ALZ/EGG, PDF 처리 등 화면과 무관한 코드
+- `js/workers/`: 무거운 엔진 (7-Zip, HWP용 Pyodide, qpdf)
+- `js/py/hwp_fast.py`: HWP 파서 (hwp-mcp와 같은 파일. 고치면 양쪽 맞추기)
+- `js/i18n.js`, `js/i18n-en.js`: 한/영 전환. 한국어 문구가 키, 영어가 값
+- `scripts/`: vendor, 샘플 생성
+- `tests/`: 단위(`unit-*.mjs`), 브라우저(`e2e-*.mjs`)
+
+라이선스와 출처: `THIRD_PARTY_NOTICES.md`.

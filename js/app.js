@@ -4,7 +4,8 @@ import { humanSize } from './core/bytes.js';
 import { OPS, GROUPS, opsFor, defaults, Cancelled, ANNOTATORS } from './ops/registry.js';
 import './ops/index.js';
 import { renderPreview } from './ops/basic.js';
-import { h, icon, toast, downloadBlob, openSheet, ask } from './ui.js';
+import { h, text, icon, toast, downloadBlob, openSheet, ask } from './ui.js';
+import { t, tr, applyStatic, setLang, getLang } from './i18n.js';
 import { writeZip } from './core/zip.js';
 
 const $ = s => document.querySelector(s);
@@ -55,9 +56,9 @@ function render() {
   document.body.classList.toggle('has-items', state.items.length > 0);
   const n = state.sel.size;
   $('#dlSel').disabled = !n; $('#rmSel').disabled = !n;
-  $('#dlSel').textContent = n > 1 ? `${n}개 받기` : '받기';
+  $('#dlSel').textContent = n > 1 ? t('{n}개 저장', { n }) : t('저장');
   $('#jump').hidden = !n;
-  $('#jumpBtn').textContent = `고른 ${n}개로 할 수 있는 일 보기`;
+  $('#jumpBtn').textContent = t('도구 보기 ({n})', { n });
   $('#selAll').checked = n > 0 && n === state.items.length;
   $('#selAll').indeterminate = n > 0 && n < state.items.length;
   renderTools();
@@ -67,25 +68,25 @@ function itemRow(it) {
   const d = it.det;
   const mm = extMismatch(it.name, d);
   const flags = [];
-  if (mm) flags.push(h('span.flag.danger', `확장자 위장? 내용은 .${mm.expected}`));
+  if (mm) flags.push(h('span.flag.danger', t('확장자 불일치: 실제 .{ext}', { ext: mm.expected })));
   if (d.kind === 'executable') flags.push(h('span.flag', '실행 파일'));
   if (d.detail === 'broken') flags.push(h('span.flag.danger', '손상됨'));
   if (d.detail === 'distribution') flags.push(h('span.flag', '배포용 문서'));
   if (d.detail === 'hwp3') flags.push(h('span.flag', '구버전 한글'));
   if (it.flags) for (const [lvl, msg] of it.flags) flags.push(h(`span.flag${lvl === 'warn' ? '' : `.${lvl}`}`, msg));
-  const cb = h('input', { type: 'checkbox', checked: state.sel.has(it.id), 'aria-label': `${it.name} 고르기`,
+  const cb = h('input', { type: 'checkbox', checked: state.sel.has(it.id), 'aria-label': t('{name} 선택', { name: it.name }),
     onchange: e => { e.target.checked ? state.sel.add(it.id) : state.sel.delete(it.id); render(); } });
   return h('li.item', { class: state.sel.has(it.id) ? 'item sel' : 'item', dataset: { id: it.id } },
     cb,
     h('span.ext', { dataset: { kind: d.kind } }, d.ext || '?'),
     h('div.item-main',
-      h('div.item-name', it.name.replace(/[\u202A-\u202E\u2066-\u2069]/g, c => `⟦U+${c.charCodeAt(0).toString(16).toUpperCase()}⟧`)),
+      h('div.item-name', text(it.name.replace(/[\u202A-\u202E\u2066-\u2069]/g, c => `⟦U+${c.charCodeAt(0).toString(16).toUpperCase()}⟧`))),
       h('div.item-meta', h('span', d.label), h('span', humanSize(it.blob.size)),
-        it.from ? h('span.from', `← ${it.from}`) : null, it.note ? h('span.from', it.note) : null)),
+        it.from ? h('span.from', '← ', text(it.from)) : null, it.note ? h('span.from', it.note) : null)),
     h('div.item-actions',
-      h('button.icon-btn', { type: 'button', title: '미리보기', 'aria-label': `${it.name} 미리보기`, onclick: () => runView(OPS.find(o => o.id === 'inspect'), [it]) }, icon('eye')),
-      h('button.icon-btn', { type: 'button', title: '받기', 'aria-label': `${it.name} 받기`, onclick: () => downloadBlob(it.blob, it.name) }, icon('download')),
-      h('button.icon-btn', { type: 'button', title: '치우기', 'aria-label': `${it.name} 치우기`, onclick: () => removeItems(new Set([it.id])) }, icon('x'))),
+      h('button.icon-btn', { type: 'button', title: t('미리보기'), 'aria-label': t('{name} 미리보기', { name: it.name }), onclick: () => runView(OPS.find(o => o.id === 'inspect'), [it]) }, icon('eye')),
+      h('button.icon-btn', { type: 'button', title: t('저장'), 'aria-label': t('{name} 저장', { name: it.name }), onclick: () => downloadBlob(it.blob, it.name) }, icon('download')),
+      h('button.icon-btn', { type: 'button', title: t('목록에서 빼기'), 'aria-label': t('{name} 목록에서 빼기', { name: it.name }), onclick: () => removeItems(new Set([it.id])) }, icon('x'))),
     flags.length ? h('div.flags', flags) : null,
   );
 }
@@ -94,42 +95,56 @@ function renderTools() {
   const items = selected();
   const tools = $('#tools');
   const ops = opsFor(items);
-  $('#panelHint').textContent = !state.items.length ? '작업대에 파일을 올리면 쓸 수 있는 도구가 여기에 나와요.'
-    : !items.length ? '파일을 하나 이상 고르세요.'
-    : `고른 파일 ${items.length}개로 할 수 있는 일이에요.`;
+  const preview = !items.length; // nothing picked: show the whole toolbox, dimmed
+  $('#panelHint').textContent = !state.items.length ? t('파일을 올리고 고르면 쓸 수 있는 도구만 남습니다.')
+    : !items.length ? t('파일을 하나 이상 고르세요.')
+    : t('{n}개 선택. 쓸 수 있는 도구 {m}개', { n: items.length, m: ops.length });
   if (state.activeOp && !ops.includes(state.activeOp)) closeForm();
   tools.replaceChildren(...GROUPS.map(g => {
-    const os = ops.filter(o => o.group === g);
+    const os = (preview ? OPS : ops).filter(o => o.group === g);
     if (!os.length) return null;
-    return h('section.group', h('h3', g), os.map(o => {
-      let sug = false;
-      try { sug = !!o.suggest?.(items); } catch { /* ignore */ }
-      return h('button.tool', { type: 'button', class: sug ? 'tool suggest' : 'tool', dataset: { op: o.id }, onclick: () => openOp(o) },
-        h('b', o.title), h('span', o.desc), h('i', o.view ? '열기 ›' : '›'));
-    }));
+    return h('section.drawer',
+      h('header.drawer-front', h('span.handle', { 'aria-hidden': 'true' }), h('h3', t(g)), h('span.count', String(os.length))),
+      h('ul', os.map(o => {
+        let sug = false;
+        if (!preview) try { sug = !!o.suggest?.(items); } catch { /* ignore */ }
+        return h('li', h('button.tool', {
+          type: 'button', class: sug ? 'tool suggest' : 'tool', dataset: { op: o.id },
+          'aria-disabled': preview ? 'true' : null, 'aria-current': state.activeOp === o ? 'true' : null,
+          onclick: () => preview ? toast(t('먼저 작업대에서 파일을 고르세요.')) : openOp(o),
+        }, icon(o.icon || 'box', 'ti'), h('b', t(o.title)), h('span', t(o.desc)), h('i', { 'aria-hidden': 'true' }, '›')));
+      })));
   }).filter(Boolean));
 }
 
 /* ───────────── op form + running ───────────── */
-function closeForm() { state.activeOp = null; $('#opForm').hidden = true; $('#opForm').replaceChildren(); }
+function closeForm() { const had = state.activeOp; state.activeOp = null; $('#opForm').hidden = true; $('#opForm').replaceChildren(); if (had) renderTools(); }
 
-function openOp(op) {
+function openOp(op, { keep = null, scroll = true } = {}) {
   const items = selected();
   if (op.view && !op.run) return runView(op, items);
   state.activeOp = op;
   const form = $('#opForm');
-  const p = defaults(op);
+  const p = keep || localDefaults(op);
   const fields = op.params.map(x => field(x, p));
   form.replaceChildren(
-    h('h3', op.title), h('p.desc', op.desc), ...fields,
+    h('h3', { tabindex: '-1' }, t(op.title)), h('p.desc', t(op.desc)), ...fields,
     h('div.row-end',
-      h('button.btn.ghost', { type: 'button', onclick: closeForm }, '닫기'),
-      op.view ? h('button.btn', { type: 'button', onclick: () => runView(op, items) }, '직접 고르기') : null,
-      h('button.btn.primary', { type: 'submit' }, '실행')),
+      h('button.btn.ghost', { type: 'button', onclick: closeForm }, t('닫기')),
+      op.view ? h('button.btn', { type: 'button', onclick: () => runView(op, items) }, t('미리 보며 하기')) : null,
+      h('button.btn.primary', { type: 'submit' }, t('실행'))),
   );
   form.hidden = false;
   form.onsubmit = e => { e.preventDefault(); runOp(op, selected(), readForm(op)); };
-  form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  renderTools();
+  if (scroll) { form.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); form.querySelector('h3').focus({ preventScroll: true }); }
+}
+
+/** Defaults, with Korean sample text ("대외비", "묶음.zip") in the current language. */
+function localDefaults(op) {
+  const p = defaults(op);
+  for (const x of op.params) if (x.type === 'text' && typeof p[x.key] === 'string') p[x.key] = tr(p[x.key]);
+  return p;
 }
 
 function field(x, p) {
@@ -163,12 +178,12 @@ function makeCtx(op, ctrl) {
       bar.hidden = false;
       if (f == null || !Number.isFinite(f)) fill.classList.add('indet');
       else { fill.classList.remove('indet'); fill.querySelector('i').style.width = `${Math.max(0, Math.min(1, f)) * 100}%`; }
-      if (msg) $('#progMsg').textContent = msg;
+      if (msg) $('#progMsg').textContent = tr(msg);
     },
     log,
     ask,
-    sheet: title => openSheet(title),
-    add: (outs, fromName) => addFiles(outs, { from: fromName || op.title }),
+    sheet: (title, sub) => openSheet(title, sub),
+    add: (outs, fromName) => addFiles(outs, { from: fromName || t(op.title) }),
     items: () => state.items,
     remove: ids => removeItems(new Set(ids)),
   };
@@ -184,7 +199,7 @@ async function runOp(op, items, params, { quiet = false } = {}) {
   const t0 = performance.now();
   try {
     const outs = await op.run(items, params, ctx);
-    const from = items.length === 1 ? items[0].name : `${items.length}개 파일`;
+    const from = items.length === 1 ? items[0].name : t('{0}개 파일', { 0: items.length });
     const added = outs?.length ? await addFiles(outs, { from }) : [];
     log(`${op.title}: ${added.length}개 결과 (${((performance.now() - t0) / 1000).toFixed(1)}초)`, 'ok');
     if (!quiet) toast(added.length ? `${op.title} 끝. 결과 ${added.length}개가 작업대에 올라갔어요.` : `${op.title} 끝.`);
@@ -210,7 +225,7 @@ async function runView(op, items) {
 }
 
 function log(msg, kind = '') {
-  const li = h('li', { class: kind }, `${new Date().toLocaleTimeString('ko-KR', { hour12: false })}  ${msg}`);
+  const li = h('li', { class: kind }, text(`${new Date().toLocaleTimeString('ko-KR', { hour12: false })}  ${tr(msg)}`));
   $('#logList').prepend(li);
   while ($('#logList').children.length > 60) $('#logList').lastChild.remove();
 }
@@ -279,18 +294,29 @@ function wireInput() {
   $('#jumpBtn').addEventListener('click', () => $('.panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
   $('#recipesBtn').addEventListener('click', () => {
     const op = OPS.find(o => o.id === 'recipes');
-    if (op) runView(op, selected()); else toast('레시피는 v6에서 열려요.');
+    if (op) runView(op, selected()); else toast('레시피는 v6에서 추가 예정');
   });
-  const net = () => { $('#net').textContent = navigator.onLine ? '온라인' : '오프라인'; $('#net').classList.toggle('off', !navigator.onLine); };
+  const net = () => { $('#net').textContent = navigator.onLine ? t('온라인') : t('오프라인'); $('#net').classList.toggle('off', !navigator.onLine); };
   addEventListener('online', net); addEventListener('offline', net); net();
+  for (const b of document.querySelectorAll('[data-lang]')) b.addEventListener('click', () => setLang(b.dataset.lang));
+  addEventListener('filebox:lang', () => {
+    const op = state.activeOp, keep = op ? readForm(op) : null;
+    net(); render();
+    if (op && state.activeOp === op) openOp(op, { keep, scroll: false });
+  });
 }
 
 function about() {
-  const { body } = openSheet('파일상자 도움말');
+  const { body } = openSheet('도움말', t('파일상자 v3'));
   body.append(
-    h('p', '파일상자는 설치 없이 브라우저에서 돌아가는 파일 도구 모음이에요. 모든 처리가 이 컴퓨터 안에서 일어나서 파일이 서버로 올라가지 않아요. 한 번 열어 두면 인터넷이 끊겨도 써요.'),
-    h('ol', h('li', '파일을 작업대에 끌어다 놓아요. 폴더째 넣어도 돼요.'), h('li', '파일을 고르면 오른쪽에 쓸 수 있는 도구가 나와요. 테두리가 진한 도구가 추천이에요.'), h('li', '결과는 작업대에 새 파일로 올라가요. 받기를 누르면 저장돼요. 여러 개를 고르고 받으면 ZIP 하나로 받아요.')),
-    h('p.hint', '큰 엔진(한글 변환, OCR, 영상)은 처음 쓸 때 한 번만 내려받아요.'),
+    h('ol.steps',
+      h('li', '파일이나 폴더를 작업대에 놓습니다.'),
+      h('li', '파일을 고르면 쓸 수 있는 도구만 남습니다. 빨간 점은 추천 도구입니다.'),
+      h('li', '결과는 작업대에 새 파일로 추가됩니다. 여러 개를 저장하면 ZIP 하나로 받습니다.')),
+    h('dl.kv',
+      h('dt', '처리 위치'), h('dd', '이 기기의 브라우저. 서버로 보내는 파일 0개.'),
+      h('dt', '오프라인'), h('dd', '한 번 연 도구는 인터넷 없이 작동.'),
+      h('dt', '큰 엔진'), h('dd', 'HWP 변환 약 13MB, 압축 엔진 약 2MB. 처음 한 번만 내려받음.')),
   );
 }
 
@@ -299,6 +325,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !new
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
 }
 
+applyStatic();
 wireInput();
 render();
 

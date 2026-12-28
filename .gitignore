@@ -6,3 +6,5 @@ PLAN.md
 tests/out/
 samples/generated/
 samples/.cache/
+__pycache__/
+*.pyc

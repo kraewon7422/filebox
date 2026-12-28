@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>파일상자</title>
-<meta name="description" content="설치 없이 쓰는 파일 도구 상자. 압축 풀기, 한글(HWP)→PDF, PDF·이미지·영상 변환을 이 브라우저 안에서만 처리합니다.">
+<meta name="description" content="압축 풀기, HWP를 PDF로, PDF와 이미지 도구. 브라우저 안에서 처리하는 파일 도구 모음.">
 <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1b1a18" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
@@ -16,63 +16,77 @@
   <header class="top">
     <div class="brand">
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 11 16 5l12 6v12l-12 6-12-6z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M4 11l12 6 12-6M16 17v12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>
-      <h1>파일상자</h1>
-      <p class="tag">설치 없이. 파일은 이 컴퓨터 밖으로 나가지 않아요.</p>
+      <h1 data-i18n>파일상자</h1>
+      <span class="ver">v3</span>
     </div>
     <div class="top-actions">
-      <span id="net" class="chip" title="오프라인에서도 열린 도구는 그대로 써요">온라인</span>
-      <button id="recipesBtn" class="btn ghost" type="button">레시피</button>
-      <button id="aboutBtn" class="btn ghost" type="button">도움말</button>
+      <span id="net" class="chip" data-i18n-title="오프라인에서도 이미 연 도구는 작동" title="오프라인에서도 이미 연 도구는 작동">온라인</span>
+      <div class="seg" role="group" aria-label="언어" data-i18n-aria="언어">
+        <button type="button" data-lang="ko" aria-pressed="true">한</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+      <button id="recipesBtn" class="btn ghost" type="button" data-i18n>레시피</button>
+      <button id="aboutBtn" class="btn ghost" type="button" data-i18n>도움말</button>
     </div>
   </header>
 
   <main class="desk">
     <section class="tray" aria-labelledby="trayTitle">
       <div class="tray-head">
-        <h2 id="trayTitle">작업대</h2>
+        <h2 id="trayTitle" data-i18n>작업대</h2>
         <div class="tray-tools">
-          <label class="check-all"><input type="checkbox" id="selAll"> <span>모두 선택</span></label>
-          <button class="btn small" id="dlSel" type="button" disabled>받기</button>
-          <button class="btn small" id="rmSel" type="button" disabled>치우기</button>
+          <label class="check-all"><input type="checkbox" id="selAll"> <span data-i18n>모두 선택</span></label>
+          <button class="btn small" id="dlSel" type="button" disabled>저장</button>
+          <button class="btn small" id="rmSel" type="button" disabled data-i18n>목록에서 빼기</button>
         </div>
       </div>
       <label id="drop" class="drop" for="file">
         <input type="file" id="file" multiple>
-        <span class="drop-big">파일을 여기에 끌어다 놓으세요</span>
-        <span class="drop-small">또는 눌러서 고르기 · 폴더째 끌어와도 돼요</span>
+        <svg class="drop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+        <span><span class="drop-big" data-i18n>파일이나 폴더를 여기에 놓기</span>
+        <span class="drop-small" data-i18n>붙여넣기(Ctrl+V)도 가능</span></span>
+        <span class="btn drop-btn" data-i18n>파일 선택</span>
       </label>
       <ul id="items" class="items" aria-live="polite"></ul>
-      <div class="jump" id="jump" hidden><button class="btn primary" type="button" id="jumpBtn">고른 파일로 할 수 있는 일 보기</button></div>
-      <p id="empty" class="empty">아직 아무것도 없어요. 압축 파일, 한글 문서, PDF, 사진, 영상 무엇이든 넣어 보세요.</p>
+      <div class="jump" id="jump" hidden><button class="btn primary" type="button" id="jumpBtn">도구 보기</button></div>
+      <div id="empty">
+        <dl class="formats" aria-label="지원 형식" data-i18n-aria="지원 형식">
+          <div><dt data-i18n>압축</dt><dd><span class="fmt">ZIP</span><span class="fmt">7Z</span><span class="fmt">RAR</span><span class="fmt">ALZ</span><span class="fmt">EGG</span><span class="fmt">TAR</span><span class="fmt">GZ</span><span class="fmt">BZ2</span><span class="fmt">XZ</span><span class="fmt">CAB</span><span class="fmt">ISO</span></dd></div>
+          <div><dt data-i18n>문서</dt><dd><span class="fmt">HWP</span><span class="fmt">HWPX</span><span class="fmt">PDF</span><span class="fmt">TXT</span><span class="fmt">MD</span></dd></div>
+          <div><dt data-i18n>이미지</dt><dd><span class="fmt">JPG</span><span class="fmt">PNG</span><span class="fmt">WEBP</span><span class="fmt">HEIC</span><span class="fmt">GIF</span><span class="fmt">BMP</span><span class="fmt">AVIF</span></dd></div>
+          <div><dt data-i18n>미리보기</dt><dd><span class="fmt">MP4</span><span class="fmt">WEBM</span><span class="fmt">MP3</span><span class="fmt">WAV</span><span class="fmt">SVG</span><span class="fmt">JSON</span><span class="fmt">CSV</span></dd></div>
+        </dl>
+        <p class="facts" data-i18n>처리 위치: 이 기기. 서버로 보내는 파일 0개.</p>
+      </div>
     </section>
 
     <aside class="panel" aria-labelledby="panelTitle">
-      <h2 id="panelTitle">할 수 있는 일</h2>
-      <p id="panelHint" class="hint">작업대에서 파일을 고르면 쓸 수 있는 도구가 여기에 나와요.</p>
-      <div id="tools"></div>
+      <h2 id="panelTitle" data-i18n>도구</h2>
+      <p id="panelHint" class="hint">파일을 고르면 쓸 수 있는 도구만 남습니다.</p>
       <form id="opForm" class="op-form" hidden></form>
+      <div id="tools"></div>
     </aside>
   </main>
 
   <footer class="log" aria-live="polite">
-    <div id="progress" class="progress" hidden><div class="bar"><i></i></div><span id="progMsg"></span><button id="cancelBtn" class="btn small" type="button">멈추기</button></div>
+    <div id="progress" class="progress" hidden><div class="bar"><i></i></div><span id="progMsg"></span><button id="cancelBtn" class="btn small" type="button" data-i18n>중지</button></div>
     <ol id="logList"></ol>
   </footer>
 </div>
 
 <dialog id="sheet" class="sheet" aria-labelledby="sheetTitle">
-  <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="btn ghost close" type="button" data-close aria-label="닫기">닫기</button></div>
+  <div class="sheet-head"><div class="sheet-titles"><h2 id="sheetTitle"></h2><p id="sheetSub" hidden></p></div><button class="btn ghost close" type="button" data-close data-i18n>닫기</button></div>
   <div id="sheetBody" class="sheet-body"></div>
 </dialog>
 <dialog id="ask" class="ask">
   <form method="dialog">
     <p id="askMsg"></p>
     <label class="field"><span id="askLabel">암호</span><input id="askInput" autocomplete="off"></label>
-    <div class="row-end"><button class="btn ghost" type="button" id="askCancel">취소</button><button class="btn primary" value="ok" type="submit">확인</button></div>
+    <div class="row-end"><button class="btn ghost" type="button" id="askCancel" data-i18n>취소</button><button class="btn primary" value="ok" type="submit" data-i18n>확인</button></div>
   </form>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="dragcover" hidden><p>놓으면 작업대에 올라가요</p></div>
+<div id="dragcover" hidden><p data-i18n>놓으면 작업대에 추가</p></div>
 
 <script type="module" src="js/app.js"></script>
 </body>
