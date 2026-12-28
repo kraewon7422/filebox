@@ -1,0 +1,12 @@
+{
+  "name": "파일상자",
+  "short_name": "파일상자",
+  "description": "설치 없이 쓰는 파일 도구 상자 — 압축, 한글, PDF, 이미지, 영상. 파일은 이 컴퓨터 밖으로 나가지 않아요.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f1ea",
+  "theme_color": "#f4f1ea",
+  "lang": "ko",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

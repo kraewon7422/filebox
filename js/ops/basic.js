@@ -1,0 +1,91 @@
+// v0 tools: inspect (file detective + preview), fix extension, pack into zip.
+import { defineOp, all, checkCancel } from './registry.js';
+import { extMismatch, KIND_LABEL } from '../core/detect.js';
+import { humanSize, sha256Hex, withExt, readAt } from '../core/bytes.js';
+import { writeZip } from '../core/zip.js';
+import { h, readText } from '../ui.js';
+
+defineOp({
+  id: 'inspect', group: '살펴보기', title: '파일 탐정 · 미리보기',
+  desc: '이름이 아니라 내용을 보고 진짜 형식을 알려 주고, 안을 미리 보여 줘요.',
+  accepts: items => items.length === 1,
+  async view([it], ctx) {
+    const { body } = ctx.sheet(it.name);
+    const d = it.det;
+    const mm = extMismatch(it.name, d);
+    const kv = h('dl.kv',
+      h('dt', '진짜 형식'), h('dd', `${d.label}${d.ext ? ` (.${d.ext})` : ''}`),
+      h('dt', '종류'), h('dd', KIND_LABEL[d.kind] || d.kind),
+      h('dt', '크기'), h('dd', `${humanSize(it.blob.size)} (${it.blob.size.toLocaleString()} 바이트)`),
+      d.detail ? [h('dt', '세부'), h('dd', d.detail)] : null,
+      mm ? [h('dt', '확장자'), h('dd', h('span.flag.danger', `이름은 .${mm.actual}인데 내용은 .${mm.expected}예요`))] : null,
+      h('dt', '첫 바이트'), h('dd', h('code', [...await readAt(it.blob, 0, 16)].map(x => x.toString(16).padStart(2, '0')).join(' '))),
+      h('dt', 'SHA-256'), h('dd', h('code#sha', it.blob.size > 512 * 2 ** 20 ? '(512 MB 넘는 파일은 생략)' : '계산 중…')),
+    );
+    const pv = h('div.preview');
+    body.append(kv, pv);
+    if (it.blob.size <= 512 * 2 ** 20) sha256Hex(it.blob).then(x => { const el = body.querySelector('#sha'); if (el) el.textContent = x; });
+    await renderPreview(it, pv);
+  },
+});
+
+/** Render a quick preview of an item into `el`. Later versions register more renderers. */
+export const PREVIEWERS = [];
+export async function renderPreview(it, el) {
+  const d = it.det;
+  for (const p of PREVIEWERS) if (p.accepts(it)) return p.render(it, el);
+  const url = () => URL.createObjectURL(new Blob([it.blob], { type: d.mime }));
+  if (d.kind === 'image' && ['png', 'jpg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif'].includes(d.ext)) {
+    el.append(h('img', { src: url(), alt: it.name }));
+  } else if (d.kind === 'video' && ['mp4', 'webm', 'mov', 'ogv', 'mkv'].includes(d.ext)) {
+    el.append(h('video', { src: url(), controls: true }));
+  } else if (d.kind === 'audio' && ['mp3', 'wav', 'ogg', 'opus', 'flac', 'm4a', 'aac'].includes(d.ext)) {
+    el.append(h('audio', { src: url(), controls: true }));
+  } else if (d.kind === 'text') {
+    const t = await readText(it.blob, 128 * 1024);
+    el.append(h('pre', t + (it.blob.size > 128 * 1024 ? '\n…(앞부분만 보여 줘요)' : '')));
+  } else {
+    el.append(h('p.hint', '이 형식은 미리보기가 없어요. 맞는 도구를 오른쪽에서 골라 보세요.'));
+  }
+}
+
+defineOp({
+  id: 'fix-ext', group: '살펴보기', title: '확장자 바로잡기',
+  desc: '내용과 맞지 않는 확장자를 진짜 형식으로 고친 사본을 만들어요.',
+  accepts: items => all(items, it => !!extMismatch(it.name, it.det)),
+  suggest: () => true,
+  async run(items) {
+    return items.map(it => ({ name: withExt(it.name, it.det.ext), blob: it.blob, note: `.${it.det.ext}로 고침` }));
+  },
+});
+
+defineOp({
+  id: 'pack-zip', group: '압축', title: 'ZIP으로 묶기',
+  desc: '고른 파일을 ZIP 하나로 묶어요. 한글 이름이 어디서 열어도 안 깨지게 UTF-8 표시를 붙여요.',
+  accepts: items => items.length >= 1 && items.every(it => it.blob.size < 3.5 * 2 ** 30),
+  params: [
+    { key: 'name', label: '묶음 이름', type: 'text', default: '묶음.zip' },
+    { key: 'password', label: '암호 (비우면 없음)', type: 'password', default: '', help: '전통 ZIP 암호예요. 어디서나 열리지만 아주 강하진 않아요.' },
+  ],
+  async run(items, p, ctx) {
+    const total = items.reduce((s, it) => s + it.blob.size, 0);
+    if (total > 3.9 * 2 ** 30) throw new Error('4 GB가 넘으면 이 도구로 묶을 수 없어요.');
+    const files = [];
+    const used = new Set();
+    let done = 0;
+    for (const it of items) {
+      checkCancel(ctx.signal);
+      let path = it.name;
+      for (let n = 2; used.has(path); n++) path = it.name.replace(/(\.[^./]+)?$/, ` (${n})$1`);
+      used.add(path);
+      files.push({ path, data: new Uint8Array(await it.blob.arrayBuffer()), password: p.password || undefined });
+      done += it.blob.size;
+      ctx.progress(done / total * 0.5, `${path} 읽는 중`);
+    }
+    ctx.progress(0.6, '압축하는 중');
+    const z = await writeZip(files);
+    let name = (p.name || '묶음.zip').trim();
+    if (!/\.zip$/i.test(name)) name += '.zip';
+    return [{ name, blob: new Blob([z], { type: 'application/zip' }), note: `${items.length}개 묶음` }];
+  },
+});

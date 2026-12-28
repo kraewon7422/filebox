@@ -1,0 +1,3 @@
+// Registers every tool. Order inside a group = order in the panel.
+import './basic.js';
+import './archive.js';

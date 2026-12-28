@@ -1,0 +1,7 @@
+node_modules/
+vendor/
+CONTINUE.md
+PLAN.md
+.private/
+tests/out/
+samples/generated/
