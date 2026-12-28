@@ -132,6 +132,12 @@ function boxesFor(hit, segs, text) {
   return out;
 }
 const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+/** share of the smaller box (or, with `larger`, of the larger one) that the two boxes have in common, 0..1 */
+const shared = (a, b, larger = false) => {
+  const i = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const A = (a.x1 - a.x0) * (a.y1 - a.y0), B = (b.x1 - b.x0) * (b.y1 - b.y0);
+  return i / Math.max(1e-12, larger ? Math.max(A, B) : Math.min(A, B));
+};
 
 /** Paint boxes (0-1 fractions, padded a little) on a canvas. */
 function paint(canvas, boxes, color = '#000') {
@@ -180,8 +186,12 @@ function group(pages) {
     for (const r of ranges) {
       const f = { group: groupOf(r.text, r.kind, r.label), text: r.text, boxes: boxesFor(r, p.read.segs, p.read.text) };
       if (!f.boxes.length) continue;
-      const same = p.finds.find(k => k.group === f.group && k.boxes.some(b => f.boxes.some(c => overlaps(b, c))));
-      if (same) same.boxes.push(...f.boxes); else p.finds.push(f);
+      // also one place when the readings spell it a little differently (two OCR readings of one name): same
+      // kind, mostly the same spot. The first one found (the fused reading) names it; the misread adds no group.
+      const same = p.finds.find(k => (k.group === f.group && k.boxes.some(b => f.boxes.some(c => overlaps(b, c))))
+        || (k.group.kind === f.group.kind && k.boxes.some(b => f.boxes.some(c => shared(b, c) > 0.6))));
+      if (same) { for (const c of f.boxes) if (!same.boxes.some(b => shared(b, c, true) > 0.9)) same.boxes.push(c); } // copies of one box are not stacked
+      else p.finds.push(f);
     }
     // a repeat spelled differently ("홍 길 동") has the same core, so it joins the group of the value it repeats
     for (const f of p.finds) f.group.count++;

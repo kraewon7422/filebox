@@ -47,4 +47,23 @@ export default async function ({ test, eq, ok }) {
     const r = texts(fuseLines(ko, mix));
     ok(r.join('|') === 'GA NA|다|extra', r.join('|'));
   });
+
+  await test('ocr v9.4 review 2: a reading that covers one row of two cannot drop the other row', () => {
+    const ko = [L('윗줄 전체 내용', 0, 0, 900, 40, 70), L('아랫줄 전체 내용 010-1234-5678', 0, 25, 900, 65, 70)];
+    const mix = [L('top row all', 0, 0, 900, 40, 95), L('low', 0, 25, 100, 65, 95)];
+    const r = texts(fuseLines(ko, mix));
+    ok(r.includes('아랫줄 전체 내용 010-1234-5678'), r.join('|'));
+  });
+
+  await test('ocr v9.4 review 2: a mixed line across two columns keeps the Korean column order when Korean wins', () => {
+    const ko = [L('a1', 0, 0, 200, 30, 95), L('a2', 0, 100, 200, 130, 95), L('b1', 300, 0, 500, 30, 95), L('b2', 300, 100, 500, 130, 95)];
+    const mix = [{ ...L('a1 b1', 0, 0, 500, 30, 60), words: [{ text: 'a1', conf: 60, box: { x0: 0, y0: 0, x1: 200, y1: 30 } }, { text: 'b1', conf: 60, box: { x0: 300, y0: 0, x1: 500, y1: 30 } }] }];
+    eq(texts(fuseLines(ko, mix)), ['a1', 'a2', 'b1', 'b2']);
+  });
+
+  await test('ocr v9.4 review 2: a same-row value goes next to its own label, not the other column', () => {
+    const ko = [L('성명:', 0, 0, 120, 30, 95), L('a2', 0, 100, 200, 130, 95), L('주소:', 500, 0, 620, 30, 95), L('b2', 500, 100, 700, 130, 95)];
+    const mix = [L('Hong', 140, 2, 300, 28, 90)];
+    eq(texts(fuseLines(ko, mix)), ['성명:', 'Hong', 'a2', '주소:', 'b2']);
+  });
 }

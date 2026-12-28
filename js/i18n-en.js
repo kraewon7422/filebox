@@ -1003,4 +1003,6 @@ export default {
   "압축 작업자를 멈췄어요.": "Stopped the compression workers.",
   "개인정보 {0}건+": "{0}+ personal details",
   "시간 초과": "timed out",
+  "글자 인식 엔진을 불러오지 못했어요. 페이지를 새로 고친 뒤 다시 해 보세요.": "Couldn't load the text recognition engine. Reload the page and try again.",
+  "글자 인식이 멈췄어요. 다시 해 보세요.": "Text recognition stopped responding. Try again.",
 };

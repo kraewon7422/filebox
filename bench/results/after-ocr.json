@@ -1,6 +1,6 @@
 {
- "at": "2026-12-28T19:19:14.340Z",
- "coldStart": 3.215899999991059,
+ "at": "2026-12-28T19:27:41.622Z",
+ "coldStart": 3.46329999999702,
  "kinds": {
   "clean": 0.0008,
   "lowres": 0.0013,
@@ -13,6 +13,6 @@
   "mix-clean": 0.0116,
   "mix-photo": 0.0202
  },
- "secondsPerPage": 1.94,
+ "secondsPerPage": 1.92,
  "cerAll": 0.0052
 }
