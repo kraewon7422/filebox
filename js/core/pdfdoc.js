@@ -106,7 +106,12 @@ export function findColumns(lines, size, depth = 0) {
   if (!best) return [];
   // a line at the band's top or bottom that starts at neither column's left edge (a centred title that happens to
   // clear the gutter) is read across the page instead
-  const atEdge = l => Math.abs(l.words[0].x0 - best.lx) < size * 3 || Math.abs(l.words[0].x0 - best.g1) < size * 3;
+  const atEdge = l => {
+    if (Math.abs(l.words[0].x0 - best.lx) < size * 3 || Math.abs(l.words[0].x0 - best.g1) < size * 3) return true;
+    // a centred heading in the left column beside ordinary right-column text still belongs to the band
+    const r = l.words.find(w => w.x0 >= best.x);
+    return !!r && l.words[0].x1 <= best.x && Math.abs(r.x0 - best.g1) < size * 0.5;
+  };
   while (best.s < best.e && !atEdge(lines[best.s])) best.s++;
   while (best.e > best.s && !atEdge(lines[best.e - 1])) best.e--;
   if (best.e - best.s < 8 || !(best = judge(best.x, best.s, best.e))) return []; // what is left must pass again
@@ -130,10 +135,24 @@ export function pageBlocks({ words, segs = [], width, height }, body = null) {
   let tables = findTables(clean, segs);
   const ruled = tables.filter(t => t.ruled);
   const free = clean.filter(w => !ruled.some(t => inside(w, t)));
-  // a horizontal rule across the gap inside a band means a table, not two columns of text
+  // Wide rules and wide ruled tables cut the page into parts, each searched for columns on its own (a full-width
+  // table or divider between two-column text). A narrower rule across the gap inside a band means a table, not two
+  // columns of text.
   const rules = segs.filter(g => Math.abs(g.y1 - g.y0) < 3 && Math.abs(g.x1 - g.x0) > 20);
-  const bands = findColumns(textLines(free), size).filter(b => !rules.some(g => Math.min(g.x0, g.x1) < b.x - 5 && Math.max(g.x0, g.x1) > b.x + 5
-    && (g.y0 + g.y1) / 2 > b.top + 2 && (g.y0 + g.y1) / 2 < b.bottom - 2));
+  let tx0 = Infinity, tx1 = -Infinity;
+  for (const w of clean) { tx0 = Math.min(tx0, w.x0); tx1 = Math.max(tx1, w.x1); }
+  const wide = (a, b) => Math.max(a, b) - Math.min(a, b) > (tx1 - tx0) * 0.6;
+  const cuts = [...rules.filter(g => wide(g.x0, g.x1)).map(g => (g.y0 + g.y1) / 2), ...ruled.filter(t => wide(t.x0, t.x1)).flatMap(t => [t.y0, t.y1])]
+    .sort((a, b) => a - b);
+  const parts = [];
+  for (const l of textLines(free)) {
+    let k = 0;
+    while (k < cuts.length && cuts[k] < (l.y0 + l.y1) / 2) k++;
+    (parts[k] ||= []).push(l);
+  }
+  const bands = parts.filter(Boolean).flatMap(ls => findColumns(ls, size)).filter(b => !rules.some(g => !wide(g.x0, g.x1)
+    && Math.min(g.x0, g.x1) < b.x - 5 && Math.max(g.x0, g.x1) > b.x + 5 && (g.y0 + g.y1) / 2 > b.top + 2 && (g.y0 + g.y1) / 2 < b.bottom - 2))
+    .sort((a, b) => a.top - b.top);
 
   // lines, each with its column (-1 = across the page, 0 = left, 1 = right) and two-column band
   const make = (ws, col, band = -1) => textLines(ws).map(l => ({ ...l, col, band, text: lineText(l), x0: l.words[0].x0, x1: l.words[l.words.length - 1].x1 })).filter(l => l.text);
@@ -155,6 +174,14 @@ export function pageBlocks({ words, segs = [], width, height }, body = null) {
       t.band = i; t.col = i < 0 ? -1 : t.x1 <= bands[i].x ? 0 : 1;
     }
     tables = [...ruled];
+    // tables without lines across the page, looked for between the bands (one cannot reach into a band)
+    const gaps = [];
+    for (const w of across) {
+      let k = 0;
+      while (k < bands.length && bands[k].bottom < cy(w)) k++;
+      (gaps[k] ||= []).push(w);
+    }
+    for (const ws of gaps.filter(Boolean)) for (const t of findTables(ws, [])) tables.push({ ...t, col: -1, band: -1 });
     sides.forEach(([l, r], i) => {
       for (const t of findTables(l, [])) tables.push({ ...t, col: 0, band: i });
       for (const t of findTables(r, [])) tables.push({ ...t, col: 1, band: i });

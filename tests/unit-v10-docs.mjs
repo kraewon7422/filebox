@@ -169,4 +169,31 @@ export default async function ({ test, eq, ok }) {
     ok(cols[0].text.startsWith('L0_0') && cols[0].text.includes('L9_1') && !cols[0].text.includes('R'), 'without rules: columns');
     ok(!ruled.some(b => b.type === 'p' && b.text.includes('L9_1') && !b.text.includes('R')), 'with rules: not read as a left column');
   });
+
+  await test('pdfdoc: a full-width ruled table between two-column parts splits the page instead of cancelling the columns', () => {
+    const H = (y, x0, x1) => ({ x0, x1, y0: y - 0.4, y1: y + 0.4 }), V = (x, y0, y1) => ({ x0: x - 0.4, x1: x + 0.4, y0, y1 });
+    const cellWords = [W('가', 100, 255), W('나', 400, 255), W('1', 100, 275), W('2', 400, 275)];
+    const segs = [H(250, 72, 520), H(270, 72, 520), H(290, 72, 520), V(72, 250, 290), V(296, 250, 290), V(520, 250, 290)];
+    const words = [...prose(72, 100, 10, { tag: 'L', last: 6 }), ...prose(310, 100, 10, { tag: 'R', last: 6 }), ...cellWords,
+      ...prose(72, 310, 10, { tag: 'M' }), ...prose(310, 310, 10, { tag: 'N' })];
+    const b = PD.pageBlocks({ words, segs, width: 595, height: 842 });
+    const seq = b.map(x => x.type === 'table' ? 'TABLE' : x.text.slice(0, 4).replace(/_.*/, '')).join(',');
+    eq(seq, 'L0,TABLE,M0,N0', 'left+right of the top part joined (one paragraph runs across), table, then bottom left, bottom right');
+  });
+  await test('pdfdoc: a centred heading in the left column, level with right-column text, stays in the band', () => {
+    const left = prose(72, 114, 9, { tag: 'L' }), right = prose(310, 100, 10, { tag: 'R' });
+    const words = [W('방법', 160, 100), ...left, ...right];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    const t = b.map(x => x.text).join(' | ');
+    ok(t.indexOf('방법') < t.indexOf('L0_0') && t.indexOf('L8_1') < t.indexOf('R0_0'), t.slice(0, 80));
+    ok(!/방법 R0_0/.test(t), 'heading not glued to right-column text');
+  });
+  await test('pdfdoc: a table without lines above two columns is still a table', () => {
+    const cells = [];
+    for (let r = 0; r < 4; r++) for (const [c, x] of [[0, 72], [1, 250], [2, 420]]) cells.push(W(`t${r}${c}`, x, 40 + r * 14));
+    const words = [...cells, ...prose(72, 120, 10, { tag: 'L' }), ...prose(310, 120, 10, { tag: 'R' })];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    eq(b[0].type, 'table');
+    eq(b[0].rows.length, 4);
+  });
 }
