@@ -98,6 +98,8 @@ try {
   check(Array.isArray(office) && office[0]?.size > 1000, `Office engine (LibreOffice): ${Array.isArray(office) ? `${office[0].name} ${office[0].size} B` : office}`);
   const ocr = await run('ocr', [await idOf('img.jpg')], { output: 'txt' }).catch(e => String(e));
   check(Array.isArray(ocr), `OCR engine (tesseract): ${Array.isArray(ocr) ? 'ok' : ocr}`);
+  const bg = await run('img-bg-remove', [await idOf('img.jpg')], { subject: 'person', output: 'png' }).catch(e => String(e));
+  check(Array.isArray(bg) && bg[0]?.size > 1000, `background removal (onnxruntime + model): ${Array.isArray(bg) ? `${bg[0].name} ${bg[0].size} B` : bg}`);
 
   // transfer: no share server here → the published-site mode. A local relay stands in for the public ones;
   // the phone is a second browser profile that opens the QR address (a real page load with ?join=).
