@@ -215,6 +215,24 @@ export default async function ({ browser, test, eq, ok }) {
       ok(/멈췄/.test(r.abort), r.abort);
       eq(r.after, true);
     });
+    if (tag === 'desk') await test(`${tag}: v9.3 review: a solid EGG can be extracted twice; a late personal number still flags a long text`, async () => {
+      const r = await page.evaluate(async () => {
+        const { openAlzip } = await import('./js/lib/alzip-client.js');
+        const blob = await (await fetch('/samples/public/egg/solid.egg')).blob();
+        const a = await openAlzip('egg', blob, { name: 'solid.egg' });
+        const files = a.entries.filter(e => !e.isDir);
+        const once = await a.extractMany(files), twice = await a.extractMany(files);
+        const sizes = m => files.map(e => m.get(e)?.length ?? -1);
+        // long text: phone number only after 100 KB
+        const body = 'x'.repeat(100 * 1024) + '\n연락처 010-1234-5678\n';
+        await window.filebox.addFiles([new File([body], 'long.txt', { type: 'text/plain' })]);
+        const it = window.filebox.state.items.at(-1);
+        for (let i = 0; i < 100 && it.annotating; i++) await new Promise(r => setTimeout(r, 50));
+        return { once: sizes(once), twice: sizes(twice), expect: files.map(e => e.usize), flag: (it.flags || []).find(f => f.pii)?.[1] || null };
+      });
+      eq(r.once, r.expect); eq(r.twice, r.expect);
+      ok(r.flag && /개인정보 1건/.test(r.flag), String(r.flag));
+    });
     await test(`${tag}: no console errors`, async () => eq(page.errors, []));
     await page.close();
   }

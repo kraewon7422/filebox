@@ -50,6 +50,10 @@ function volumesFor(it, items = []) {
 const isLaterPart = it => (splitPart(it)?.n ?? 1) > 1;
 
 /** Open an archive, asking for a password when the listing itself is locked. Caches on the item. */
+// A tar decoded from .tar.gz/.tar.xz… is held in memory (MemBlob): never keep it on the item between uses,
+// or every such file on the workbench would hold its whole unpacked size.
+const cacheable = a => !/^tar\./.test(a.type);
+
 async function openItem(it, ctx, password) {
   const volumes = volumesFor(it, ctx?.items?.());
   if (it._archive && password === undefined && (it._archiveVols ?? 0) === volumes.length) return it._archive;
@@ -57,7 +61,7 @@ async function openItem(it, ctx, password) {
     try {
       const a = await openArchive(it.blob, it.det, { name: it.name, password: pw, volumes });
       a.password = pw;
-      it._archive = a;
+      it._archive = cacheable(a) ? a : null;
       it._archiveVols = volumes.length;
       return a;
     } catch (e) {
@@ -95,7 +99,7 @@ async function annotateArchive(it, env) {
     it.flags = [[e instanceof PasswordError || missingPart ? 'warn' : 'danger', e instanceof PasswordError ? '목록까지 암호로 잠김' : missingPart ? e.message : `열 수 없음: ${e.message}`]];
     return;
   }
-  it._archive = a;
+  it._archive = cacheable(a) ? a : null;
   it._archiveVols = volumes.length;
   const r = riskOf(a);
   const flags = [];

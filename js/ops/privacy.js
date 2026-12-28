@@ -533,18 +533,24 @@ async function redactView(items, ctx) {
 }
 
 /* text files: count personal info right away (cheap) */
-// v9.3: the flag only says "worth a look": scan the first 64 KB ("N건+" when the file is longer; the tool itself
-// reads everything), one file at a time with a pause between, so 600 unpacked text files do not freeze the page
-const PII_PEEK = 64 * 1024;
+// v9.3: the flag only says "worth a look". The text (up to 2 MB, as before) is scanned in 64 KB pieces until the
+// first piece with a find, one file at a time, handing the page back every ~12 ms, so 600 unpacked text files do
+// not freeze it. "N건+" when the scan stopped early: the 개인정보 tools themselves read everything.
+const PII_PIECE = 64 * 1024, PII_OVERLAP = 64; // the overlap keeps a number cut by a piece boundary whole
 let piiQueue = Promise.resolve(), piiSince = 0;
-// hand the page back after ~12 ms of scanning (a MessageChannel turn, not setTimeout's 4 ms minimum)
-const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+// a MessageChannel turn, not setTimeout's 4 ms minimum
+const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
 defineAnnotator(it => {
   if (!isTxt(it) || it.blob.size > 2 * 2 ** 20) return;
   const job = piiQueue.then(async () => {
-    const n = findPii(await readText(it.blob, PII_PEEK)).length;
-    if (n) it.flags = [...(it.flags || []), Object.assign(['warn', t(it.blob.size > PII_PEEK ? '개인정보 {0}건+' : '개인정보 {0}건', { 0: n })], { pii: true })];
-    if (performance.now() - piiSince > 12) { await breathe(); piiSince = performance.now(); } // let the page draw and take clicks
+    const text = await readText(it.blob, 2 * 2 ** 20);
+    let n = 0, at = 0;
+    while (at < text.length && !n) {
+      n = findPii(text.slice(Math.max(0, at - PII_OVERLAP), at + PII_PIECE)).length;
+      at += PII_PIECE;
+      if (performance.now() - piiSince > 12) { await breathe(); piiSince = performance.now(); } // let the page draw and take clicks
+    }
+    if (n) it.flags = [...(it.flags || []), Object.assign(['warn', t(at < text.length ? '개인정보 {0}건+' : '개인정보 {0}건', { 0: n })], { pii: true })];
   });
   piiQueue = job.catch(() => {});
   return job;

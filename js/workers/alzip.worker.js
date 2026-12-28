@@ -27,7 +27,10 @@ self.onmessage = async ({ data: { id, cmd, type, blob, name, password, volumes, 
       let done = 0;
       const m = await a.extractMany(list, { password, onEach: () => self.postMessage({ id, progress: ++done }) });
       const out = indexes.map((i, k) => m.get(list[k]) ?? null);
-      reply(out, [...new Set(out.filter(Boolean).map(d => d.buffer))]); // solid EGG: files can share one buffer
+      // copies: a solid EGG's files are views into one decoded buffer the worker keeps for the next call, and
+      // transferring it would empty that cache (and list one buffer twice)
+      const sent = out.map(d => d && d.slice());
+      reply(sent, sent.filter(Boolean).map(d => d.buffer));
     } else if (cmd === 'close') {
       open.delete(handle);
       reply(true);
