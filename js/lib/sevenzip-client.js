@@ -31,6 +31,10 @@ function call(msg) {
 export const sevenZipClient = {
   list: (blob, name, password) => call({ cmd: 'list', blob, name, password }),
   extract: (blob, name, password, paths) => call({ cmd: 'extract', blob, name, password, paths }),
+  /** v11: files [{path, blob}] → 7z bytes */
+  pack7z: (files, level, password) => call({ cmd: 'pack7z', files, level, password }),
+  /** v11: one Blob → xz bytes */
+  xz: (blob, name, level) => call({ cmd: 'xz', blob, name, level }),
   /** Stop a long job: kill the worker (a fresh one starts on next use). */
   abort() {
     if (!worker) return;

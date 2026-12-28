@@ -4,6 +4,7 @@ import { extMismatch, KIND_LABEL } from '../core/detect.js';
 import { humanSize, sha256Hex, withExt, readAt } from '../core/bytes.js';
 import { writeZip } from '../core/zip.js';
 import { h, readText, previewUrl, text, raw } from '../ui.js';
+import { t } from '../i18n.js';
 
 defineOp({
   id: 'inspect', group: '정보', icon: 'info', title: '파일 정보',
@@ -91,3 +92,60 @@ defineOp({
     return [{ name, blob: new Blob([z], { type: 'application/zip' }), note: `${items.length}개 묶음` }];
   },
 });
+
+/* ── v11: 7Z and TAR archives ── */
+const PACK_FORMATS = [['7z', '7Z (작고 암호 가능)'], ['tar.gz', 'TAR.GZ (리눅스, 맥)'], ['tar.xz', 'TAR.XZ (더 작게)'], ['tar', 'TAR (압축 없음)']];
+const LEVELS = [['1', '빠르게'], ['5', '보통'], ['9', '가장 작게']];
+
+defineOp({
+  id: 'pack-archive', group: '압축', icon: 'zip', title: '7Z, TAR로 압축',
+  desc: '7Z, TAR.GZ, TAR.XZ로 묶기',
+  accepts: items => items.length >= 1,
+  params: [
+    { key: 'format', label: '형식', type: 'select', default: '7z', options: PACK_FORMATS },
+    { key: 'level', label: '압축 정도', type: 'select', default: '5', options: LEVELS, help: 'TAR.GZ는 브라우저 기본 압축이라 늘 같아요' },
+    { key: 'name', label: '묶음 이름', type: 'text', default: '묶음' },
+    { key: 'password', label: '암호 (7Z만, 비우면 없음)', type: 'password', default: '', help: 'AES-256. 파일 이름도 숨겨요' },
+  ],
+  async run(items, p, ctx) {
+    const total = items.reduce((s, it) => s + it.blob.size, 0);
+    const engine = p.format === '7z' || p.format === 'tar.xz';
+    if (engine && total > 1.5 * 2 ** 30) throw new Error(t('7Z, TAR.XZ는 1.5 GB까지 묶을 수 있어요. TAR.GZ나 ZIP을 써 주세요.'));
+    if (!engine && total > 8 * 2 ** 30) throw new Error(t('8 GB가 넘으면 묶을 수 없어요.'));
+    if (p.password && p.format !== '7z') throw new Error(t('암호는 7Z 형식에만 걸 수 있어요.'));
+    const files = [], used = new Set();
+    for (const it of items) {
+      let path = it.name;
+      for (let n = 2; used.has(path); n++) path = it.name.replace(/(\.[^./]+)?$/, ` (${n})$1`);
+      used.add(path);
+      files.push({ path, blob: it.blob, mtime: it.blob.lastModified });
+    }
+    let name = (p.name || t('묶음')).trim().replace(/\.(7z|tar|tar\.gz|tgz|tar\.xz|txz)$/i, '') || t('묶음');
+    name += '.' + p.format;
+    const level = Number(p.level) || 5;
+    const { sevenZipClient } = await import('../lib/sevenzip-client.js');
+    const stop = () => sevenZipClient.abort();
+    ctx.signal?.addEventListener('abort', stop, { once: true });
+    try {
+      let blob;
+      if (p.format === '7z') {
+        ctx.progress(null, t('7Z로 압축하는 중'));
+        blob = new Blob([await sevenZipClient.pack7z(files, level, p.password || '')], { type: 'application/x-7z-compressed' });
+      } else {
+        const { tarBlob, gzipBlob } = await import('../core/tarwrite.js');
+        const tar = tarBlob(files);
+        if (p.format === 'tar') blob = tar;
+        else if (p.format === 'tar.gz') blob = await gzipBlob(tar, ctx.signal, n => ctx.progress(n / tar.size, t('TAR.GZ로 압축하는 중')));
+        else {
+          ctx.progress(null, t('TAR.XZ로 압축하는 중'));
+          blob = new Blob([await sevenZipClient.xz(tar, 'archive.tar', level)], { type: 'application/x-xz' });
+        }
+      }
+      checkCancel(ctx.signal);
+      return [{ name, blob, note: t('{0}개 묶음 · {1}', { 0: items.length, 1: humanSize(blob.size) }) }];
+    } finally {
+      ctx.signal?.removeEventListener('abort', stop);
+    }
+  },
+});
+

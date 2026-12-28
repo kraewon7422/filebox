@@ -25,9 +25,27 @@ function mount(blob, name) {
   return `/in/${safe}`;
 }
 
-self.onmessage = async ({ data: { id, cmd, blob, name, password, paths } }) => {
+// v11: the files to pack, mounted read-only at /src under their archive paths (no copy into WASM memory)
+function mountSources(files) {
+  try { sz.FS.unmount('/src'); } catch { /* not mounted */ }
+  try { sz.FS.mkdir('/src'); } catch { /* exists */ }
+  sz.FS.mount(sz.WORKERFS, { blobs: files.map(f => ({ name: f.path, data: f.blob })) }, '/src');
+}
+
+self.onmessage = async ({ data: { id, cmd, blob, name, password, paths, files, level } }) => {
   try {
     await init();
+    if (cmd === 'pack7z' || cmd === 'xz') {
+      let data;
+      try {
+        if (cmd === 'pack7z') { mountSources(files); data = engine.pack7z('/src', { level, password }); }
+        else data = engine.xz(mount(blob, name), { level });
+      } finally {
+        try { sz.FS.unmount('/src'); } catch { /* not mounted */ }
+      }
+      self.postMessage({ id, ok: true, result: data }, [data.buffer]);
+      return;
+    }
     const p = mount(blob, name);
     let result;
     if (cmd === 'list') result = engine.list(p, password);

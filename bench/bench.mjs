@@ -91,6 +91,12 @@ const SECTIONS = {
     a = await run(p2, 'pack-zip', ids, { name: 'bench.zip' });
     const n = py('zip', join(C, 'pack'), join(OUTD, 'native.zip'));
     r.zip = { filebox: a.ms / 1000, fileboxMB: MB(a.outs[0].size), native: n.seconds, nativeMB: MB(n.bytes) };
+    // v11: 7Z / TAR.GZ / TAR.XZ against native zlib and liblzma (same methods, C, one thread)
+    const gz = py('targz', join(C, 'pack'), join(OUTD, 'native.tar.gz')), xz = py('tarxz', join(C, 'pack'), join(OUTD, 'native.tar.xz'));
+    for (const [key, format, ref] of [['targz', 'tar.gz', gz], ['tarxz', 'tar.xz', xz], ['sevenz', '7z', xz]]) {
+      a = await run(p2, 'pack-archive', ids, { format, level: '5', name: 'bench', password: '' });
+      r[key] = { filebox: a.ms / 1000, fileboxMB: MB(a.outs[0].size), native: ref.seconds, nativeMB: MB(ref.bytes) };
+    }
     await p2.close();
     return r;
   },

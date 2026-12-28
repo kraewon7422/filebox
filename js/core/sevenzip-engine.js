@@ -70,7 +70,34 @@ export function createEngine(sz, lines) {
       }
       return files;
     },
+    /**
+     * v11: a 7z of everything under srcDir (names inside are relative to it). level 1–9; a password also hides the
+     * names. Returns the archive bytes.
+     */
+    pack7z(srcDir, { level = 5, password = '' } = {}) {
+      return make('/pack/out.7z', ['a', '-t7z', `-mx=${level}`, ...(password ? [`-p${password}`, '-mhe=on'] : []), '-sccUTF-8', '-scsUTF-8', '/pack/out.7z', '*'], srcDir);
+    },
+    /** v11: one file → .xz (a .tar becomes .tar.xz). level 1–9. Returns the bytes. */
+    xz(inPath, { level = 6 } = {}) {
+      return make('/pack/out.xz', ['a', '-txz', `-mx=${level}`, '/pack/out.xz', inPath]);
+    },
   };
+
+  function make(outPath, args, cwd = null) {
+    rmrf(sz, '/pack');
+    sz.FS.mkdir('/pack');
+    const here = sz.FS.cwd();
+    try {
+      if (cwd) sz.FS.chdir(cwd);
+      const { rc, out } = run(args);
+      if (rc === 'crash') throw new SevenZipError('7-Zip 엔진이 압축하다 멈췄어요. 파일이 너무 크면 나눠서 묶어 주세요.', 'crash');
+      if (rc !== 0 && rc !== 1) throw new SevenZipError(`압축하지 못했어요: ${out.filter(l => /ERR|Error|error/.test(l)).join(' ').slice(0, 200)}`, rc);
+      return sz.FS.readFile(outPath);
+    } finally {
+      try { sz.FS.chdir(here); } catch { /* ignore */ }
+      rmrf(sz, '/pack');
+    }
+  }
 }
 
 function walk(sz, dir, prefix, out) {

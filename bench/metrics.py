@@ -60,6 +60,13 @@ def main(cmd, *a):
         with zipfile.ZipFile(a[1], "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for f in files: z.write(f, f.name)
         return out(seconds=time.perf_counter() - t, bytes=os.path.getsize(a[1]), files=len(files))
+    if cmd in ("targz", "tarxz"):
+        # native references for v11 archive creation: zlib level 6 (as browser gzip) / liblzma preset 5 (as 7-Zip -mx=5)
+        files = sorted(Path(a[0]).iterdir())
+        mode, kw = ("w:gz", {"compresslevel": 6}) if cmd == "targz" else ("w:xz", {"preset": 5})
+        with tarfile.open(a[1], mode, **kw) as tf:
+            for f in files: tf.add(f, f.name)
+        return out(seconds=time.perf_counter() - t, bytes=os.path.getsize(a[1]), files=len(files))
     if cmd == "pdf-compress":
         import pymupdf
         doc = pymupdf.open(a[0])
