@@ -59,5 +59,8 @@ SOFTWARE.
 | Tesseract language data kor + eng (4.0.0_best_int, via @tesseract.js-data) | Apache-2.0 | Korean and English OCR models |
 | libheif-js | LGPL-3.0 | reading iPhone HEIC photos |
 | qpdf-wasm | Apache-2.0 | PDF passwords |
-| ffmpeg.wasm | LGPL-2.1+ | media (v5) |
+| @ffmpeg/ffmpeg, @ffmpeg/util (ffmpegwasm) | MIT | media (v5): the loader |
+| @ffmpeg/core (ffmpegwasm; FFmpeg with x264, x265, libvpx, lame …) | GPL-2.0-or-later | media (v5): the engine, a separate file (vendor/ffmpeg). Source: https://github.com/ffmpegwasm/ffmpeg.wasm (tag v0.12.x / core 0.13.0) and https://ffmpeg.org |
 | qrcode-generator (Kazuhiko Arase) | MIT | QR code for phone ↔ PC transfer (v8) |
+| Mediabunny (Vanilagy) | MPL-2.0 | video conversion on the browser's own codecs (v9.2); unmodified file vendor/mediabunny, source https://github.com/Vanilagy/mediabunny |
+| @noble/secp256k1 (Paul Miller) | MIT | Signs the connection messages for transfer without a server (v9) |

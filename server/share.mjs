@@ -12,7 +12,7 @@
 //
 // It is plain HTTP for a home network: anyone on the same Wi-Fi can reach it while it runs.
 import http from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, statSync, readFileSync } from 'node:fs';
 import { pipeline } from 'node:stream';
 import { join, normalize, sep, extname, dirname } from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
@@ -21,12 +21,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // only these are served: the app, never tests, samples, notes or git
-const PUBLIC = [/^index\.html$/, /^app\.css$/, /^icon\.svg$/, /^manifest\.webmanifest$/, /^sw\.js$/, /^js\/[\w\-./]+$/, /^vendor\/[\w\-./@+]+$/];
+export const PUBLIC = [/^index\.html$/, /^app\.css$/, /^icon\.svg$/, /^manifest\.webmanifest$/, /^sw\.js$/, /^THIRD_PARTY_NOTICES\.md$/, /^assets\/[\w\-.]+$/, /^js\/(?!.*__pycache__)[\w\-./]+$/, /^vendor\/[\w\-./@+]+$/];
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.wasm': 'application/wasm',
   '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.py': 'text/plain; charset=utf-8', '.zip': 'application/zip',
-  '.gz': 'application/gzip', '.txt': 'text/plain; charset=utf-8', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream',
+  '.gz': 'application/gzip', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream',
 };
 
 export const LIMITS = {
@@ -285,6 +285,13 @@ export function createShareServer({ root = ROOT, limits = LIMITS, log = () => {}
     let st;
     try { st = statSync(full); } catch { st = null; }
     if (!st?.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }).end('not found'); return; }
+    if (clean === 'index.html') {
+      // the page says it came from this server, so the app asks /api/info only here (on a plain host it would 404)
+      const page = Buffer.from(readFileSync(full, 'utf8').replace('<head>', '<head>\n<meta name="filebox-share" content="1">'));
+      res.writeHead(200, { 'content-type': MIME['.html'], 'content-length': page.length, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+      res.end(req.method === 'HEAD' ? undefined : page);
+      return;
+    }
     res.writeHead(200, { 'content-type': MIME[extname(full).toLowerCase()] || 'application/octet-stream', 'content-length': st.size, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
     if (req.method === 'HEAD') { res.end(); return; }
     // pipeline closes the file if the browser goes away, and a read error ends the reply instead of the server

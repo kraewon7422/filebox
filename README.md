@@ -36,7 +36,11 @@ npm run serve       # http://localhost:8790
 
 ### 폰 ↔ PC 전송
 
-전송만은 이 컴퓨터에서 작은 서버를 켜야 합니다. 파일은 폰과 PC가 직접 주고받고, 직접 연결이 안 될 때만 이 서버를 거칩니다(저장하지 않고 흘려보내기만 함).
+두 가지 방법이 있습니다. 어느 쪽이든 파일은 폰과 PC 사이로 바로 갑니다.
+
+**공개된 사이트(GitHub Pages)에서:** 서버가 필요 없습니다. "폰 ↔ PC 전송"을 누르고 폰으로 QR을 찍으면 됩니다. 두 기기가 서로를 찾는 짧은 연결 메시지만 공개 Nostr 중계 서버를 거치는데, 방 코드로 만든 키로 암호화돼 있어서 중계 서버는 내용을 읽을 수 없습니다. 같은 와이파이면 가장 잘 되고, 다른 네트워크끼리는 공유기 종류에 따라 안 될 수 있습니다.
+
+**이 컴퓨터에서 직접:** 작은 서버를 켭니다. 직접 연결이 안 될 때 이 서버가 파일을 흘려보내 줍니다(저장하지 않음).
 
 ```
 npm run share       # 0.0.0.0:8790 에서 앱 + 전송 서버. 폰에서 열 주소를 출력함
@@ -47,6 +51,23 @@ npm run share       # 0.0.0.0:8790 에서 앱 + 전송 서버. 폰에서 열 주
 3. 처음 켤 때 Windows 방화벽이 물으면 "개인 네트워크"만 허용합니다. 학교나 카페 와이파이(공용)에서는 켜지 마세요.
 4. 다 쓰면 서버 창에서 Ctrl+C.
 
+## 배포 (GitHub Pages)
+
+`main` 브랜치에 올리면 `.github/workflows/pages.yml` 이 사이트를 만들어 올립니다. 순서는 이렇습니다.
+
+1. `npm ci`, `npm run vendor`: 엔진(`vendor/`, 약 95MB)을 `package-lock.json` 그대로 새로 받습니다. `vendor/` 는 git에 넣지 않습니다.
+2. `npm run samples`, `npm test`, 전송 테스트, 배포 점검. 하나라도 실패하면 올리지 않습니다.
+3. `node scripts/site.mjs _site`: 앱에 필요한 파일만 모읍니다. 테스트, 샘플, 벤치마크, 메모는 빠집니다(목록은 `server/share.mjs` 의 `PUBLIC`).
+
+처음 한 번은 GitHub 저장소의 Settings → Pages → Source 를 "GitHub Actions" 로 바꿔야 합니다.
+
+올리기 전에 이 컴퓨터에서 확인하려면:
+
+```
+node tests/deploy-check.mjs          # 마지막 커밋을 새 폴더에 받아 처음부터 만들고, /filebox/ 아래에서 엔진과 전송을 확인
+node tests/deploy-check.mjs --here   # 지금 폴더 그대로 (빠름)
+```
+
 ## 테스트
 
 ```
@@ -54,6 +75,7 @@ npm test            # Node 단위 테스트
 npm run e2e         # 크롬으로 실제 화면 테스트 (스크린샷: tests/out/)
 node tests/e2e.mjs i18n    # 한 묶음만 (파일 이름 일부로 고름)
 node tests/i18n-keys.mjs   # 영어 번역이 빠진 문구 목록 (비어 있어야 정상)
+node tests/smoke-public-relays.mjs   # 진짜 공개 중계 서버로 연결되는지 (인터넷 필요, npm run serve 켜 두고)
 ```
 
 ## 폴더
@@ -64,7 +86,9 @@ node tests/i18n-keys.mjs   # 영어 번역이 빠진 문구 목록 (비어 있�
 - `js/workers/`: 무거운 엔진 (7-Zip, HWP용 Pyodide, qpdf)
 - `js/py/hwp_fast.py`: HWP 파서 (hwp-mcp와 같은 파일. 고치면 양쪽 맞추기)
 - `js/i18n.js`, `js/i18n-en.js`: 한/영 전환. 한국어 문구가 키, 영어가 값
-- `server/share.mjs`: 폰 ↔ PC 전송 서버 (Node 기본 모듈만, 패키지 없음)
+- `server/share.mjs`: 폰 ↔ PC 전송 서버 (Node 기본 모듈만, 패키지 없음). 공개 파일 목록 `PUBLIC` 도 여기
+- `js/lib/nostr.js`: 서버 없는 전송의 연결 메시지 (공개 Nostr 중계 서버)
+- `assets/marble.webp`: 대리석 테마 무늬 (`node scripts/make-marble.mjs` 로 다시 만듦)
 - `scripts/`: vendor, 샘플 생성
 - `tests/`: 단위(`unit-*.mjs`), 브라우저(`e2e-*.mjs`)
 

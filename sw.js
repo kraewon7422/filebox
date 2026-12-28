@@ -2,12 +2,13 @@
 // - App files (APP list): precached at install, then network-first so updates land.
 // - vendor/ engines: cache-first, stored the first time a tool needs them (versioned cache).
 // tests/unit-sw.mjs fails if a js/ file is missing from APP — keep the list complete.
-const VERSION = 'filebox-app-v13';
+const VERSION = 'filebox-app-v15';
 // bump VENDOR whenever `npm run vendor` output changes (engines, fonts, the fontkit patch)
 const VENDOR = 'filebox-vendor-v3';
 const APP = [
   './', 'index.html', 'app.css', 'manifest.webmanifest', 'icon.svg',
-  'js/app.js', 'js/i18n.js', 'js/i18n-en.js', 'js/core/pii.js', 'js/lib/ocr.js', 'js/ops/privacy.js', 'js/lib/ffmpeg.js', 'js/ops/media.js', 'js/recipes.js', 'js/ops/tidy.js', 'js/ops/transfer.js', 'js/lib/transfer.js', 'js/core/diff.js', 'js/core/dupes.js',
+  'assets/marble.webp', 'js/theme.js',
+  'js/app.js', 'js/i18n.js', 'js/i18n-en.js', 'js/core/pii.js', 'js/lib/ocr.js', 'js/ops/privacy.js', 'js/lib/ffmpeg.js', 'js/lib/webcodecs.js', 'js/ops/media.js', 'js/recipes.js', 'js/ops/tidy.js', 'js/ops/transfer.js', 'js/lib/transfer.js', 'js/lib/nostr.js', 'js/core/diff.js', 'js/core/dupes.js',
   'js/core/aes.js',
   'js/core/alz.js',
   'js/core/archive.js',
@@ -73,7 +74,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   // the transfer server's API (rooms, live events, relayed files) is never cached
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith(new URL('api/', self.registration.scope).pathname)) return;
   if (url.pathname.includes('/vendor/')) {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.status === 200) { const copy = res.clone(); caches.open(VENDOR).then(c => c.put(req, copy)); }

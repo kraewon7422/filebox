@@ -94,6 +94,43 @@ export default async function ({ browser, test, eq, ok }) {
     ok(Math.abs(s.hz - 440) < 15, `sound kept: ${JSON.stringify(s)}`);
   });
 
+  const engine = () => page.evaluate(async () => (await import('/js/ops/media.js')).engines.last);
+  const setFast = on => page.evaluate(async v => { (await import('/js/ops/media.js')).engines.webcodecs = v; }, on);
+  await test('v9.2: an H.264 MP4 is converted by the browser codecs (WebCodecs), never upscaled; MPEG-4 part 2 and AVI fall back to ffmpeg with a reason', async () => {
+    const [name] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '720', quality: 'normal', mute: false });
+    eq(await engine(), 'webcodecs:avc');
+    const p = await playInfo(name);
+    ok(p.w === 320 && p.h === 240 && Math.abs(p.duration - 2) < 0.3, JSON.stringify(p));
+    const s = await soundInfo(name);
+    ok(Math.abs(s.hz - 440) < 15, `sound kept: ${JSON.stringify(s)}`);
+    await run('video-convert', await id('sample-mp4v.mp4'), { format: 'mp4', height: '0', quality: 'normal', mute: false });
+    ok(/^ffmpeg \(cannot decode/.test(await engine()), await engine());
+    await run('video-convert', await id('sample-mjpg.avi'), { format: 'mp4', height: '0', quality: 'normal', mute: false });
+    ok(/^ffmpeg \(container/.test(await engine()), await engine());
+  });
+  await test('v9.2: clip with sound → WebM on the browser codecs keeps the 440 Hz tone; the same with ffmpeg forced', async () => {
+    const [webm] = await run('video-convert', await id('clip.mp4'), { format: 'webm', height: '0', quality: 'normal', mute: false });
+    ok((await engine()).startsWith('webcodecs:vp'), await engine());
+    const s = await soundInfo(webm);
+    ok(Math.abs(s.hz - 440) < 15, `sound kept: ${JSON.stringify(s)}`);
+    await setFast(false);
+    const [mp4] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '0', quality: 'small', mute: true });
+    eq(await engine(), 'ffmpeg');
+    ok((await playInfo(mp4)).h === 240);
+    await setFast(true);
+  });
+  await test('v9.2: mute on the fast path gives a video with no sound track', async () => {
+    const [name] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '0', quality: 'small', mute: true });
+    eq(await engine(), 'webcodecs:avc');
+    const tracks = await page.evaluate(async n => {
+      const it = [...window.filebox.state.items].reverse().find(i => i.name === n);
+      const M = await import('/vendor/mediabunny/mediabunny.min.mjs');
+      const inp = new M.Input({ source: new M.BlobSource(it.blob), formats: M.ALL_FORMATS });
+      return (await inp.getTracks()).map(t => t.type);
+    }, name);
+    eq(tracks, ['video']);
+  });
+
   await test('v5 GIF: 1 s from 1.0 s at 8 fps → about 8 frames, 320 wide, starting at 1.0 s', async () => {
     const [name] = await run('make-gif', await id('clip.mp4'), { start: '1', length: 1, width: '480', fps: '8' });
     eq(name, 'clip.gif');

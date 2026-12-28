@@ -75,15 +75,7 @@ export default async function ({ browser, test, eq, ok }) {
   }
 
   try {
-    await test('v8 without the share server: explains how to turn it on', async () => {
-      const { openApp } = await import('./lib.mjs');
-      const page = await openApp(browser);
-      await page.evaluate(() => window.filebox.openView('transfer', []));
-      await page.waitForSelector('#sheet[open] .flag.info');
-      ok(await page.$eval('#sheet', s => s.textContent.includes('npm run share')));
-      await page.close();
-    });
-
+    // without the share server the published-site mode takes over: tests/e2e-v9-webtransfer.mjs
     let p2p;
     await test('v8 direct: QR shows the LAN address; phone joins from ?join=; state is direct', async () => {
       p2p = await pair({ shotQr: true });

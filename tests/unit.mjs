@@ -53,9 +53,8 @@ for (const [file, ext] of Object.entries(EXPECT)) {
     eq(d.ext, ext, file);
   });
 }
-await test('detect: hwp/hwpx from hwp-mcp public samples', async () => {
-  const dir = 'samples/public/hwp';
-  if (!existsSync(dir)) return; // optional on other machines
+await test('detect: hwp/hwpx from the public samples (samples/public/hwp)', async () => {
+  const dir = join(root, 'samples', 'public', 'hwp');
   eq((await detect(new Blob([readFileSync(join(dir, 'plain.hwp'))]))).ext, 'hwp');
   eq((await detect(new Blob([readFileSync(join(dir, 'plain.hwpx'))]))).ext, 'hwpx');
   const dist = await detect(new Blob([readFileSync(join(dir, 'dist.hwp'))]));

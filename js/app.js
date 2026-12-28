@@ -8,6 +8,7 @@ import { h, text, icon, toast, downloadBlob, openSheet, ask } from './ui.js';
 import { t, tr, applyStatic, setLang, getLang } from './i18n.js';
 import { writeZip } from './core/zip.js';
 import { openRecipes, runRecipe } from './recipes.js';
+import { initThemeMenu, setTheme, getTheme } from './theme.js';
 
 const $ = s => document.querySelector(s);
 const state = { items: [], sel: new Set(), nextId: 1, running: null, activeOp: null };
@@ -351,16 +352,17 @@ function wireInput() {
 }
 
 function about() {
-  const { body } = openSheet('도움말', t('파일상자 v8'));
+  const { body } = openSheet('도움말', t('파일상자 v9'));
   body.append(
     h('ol.steps',
       h('li', '파일이나 폴더를 작업대에 놓습니다.'),
-      h('li', '파일을 고르면 쓸 수 있는 도구만 남습니다. 빨간 점은 추천 도구입니다.'),
+      h('li', '파일을 고르면 쓸 수 있는 도구만 남습니다. 점이 붙은 도구는 추천 도구입니다.'),
       h('li', '결과는 작업대에 새 파일로 추가됩니다. 여러 개를 저장하면 ZIP 하나로 받습니다.')),
     h('dl.kv',
-      h('dt', '처리 위치'), h('dd', '이 기기의 브라우저. 폰 ↔ PC 전송만 같은 와이파이로 주고받음.'),
+      h('dt', '처리 위치'), h('dd', '이 기기의 브라우저. 폰 ↔ PC 전송도 파일은 두 기기 사이로 바로 감.'),
       h('dt', '오프라인'), h('dd', '한 번 연 도구는 인터넷 없이 작동.'),
-      h('dt', '큰 엔진'), h('dd', 'HWP 변환 약 13MB, 압축 엔진 약 2MB. 처음 한 번만 내려받음.')),
+      h('dt', '큰 엔진'), h('dd', '영상 약 34MB, 글자 인식 약 24MB, HWP 약 13MB, 압축 약 2MB. 쓸 때 처음 한 번만 내려받음.'),
+      h('dt', '오픈소스'), h('dd', h('a', { href: 'THIRD_PARTY_NOTICES.md', target: '_blank', rel: 'noopener' }, '쓰는 라이브러리와 라이선스'))),
   );
 }
 
@@ -370,6 +372,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !new
 }
 
 applyStatic();
+initThemeMenu();
 wireInput();
 render();
 
@@ -388,5 +391,5 @@ window.filebox = {
   },
   runRecipe: (recipe, ids) => runRecipeOn(recipe, state.items.filter(it => ids.includes(it.id)), { quiet: true }),
   openView: (id, ids, opts) => runView(OPS.find(o => o.id === id), state.items.filter(it => ids.includes(it.id)), opts),
-  ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, renderPreview,
+  ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, renderPreview, theme: { set: setTheme, get: getTheme },
 };

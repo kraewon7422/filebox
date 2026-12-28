@@ -1,5 +1,7 @@
-// v8: phone ↔ PC transfer screen. The PC shows a QR code; the phone scans it, opens the same app from this
-// PC over Wi-Fi and joins the room; then either side can send files. Received files land on the workbench.
+// v8: phone ↔ PC transfer screen. The PC shows a QR code; the phone scans it and joins; then either side can
+// send files. Received files land on the workbench.
+// Two ways to meet: the share server on this PC (npm run share: the phone opens the app from this PC), or,
+// on the published site, public relays for the setup messages only (v9, js/lib/nostr.js).
 import { defineOp } from './registry.js';
 import { humanSize } from '../core/bytes.js';
 import { h, toast, raw, downloadBlob } from '../ui.js';
@@ -23,7 +25,7 @@ export function takeJoinCode() {
   if (!code) return null;
   u.searchParams.delete('join');
   history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
-  return code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || null;
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || null;
 }
 
 async function qrSvg(text) {
@@ -41,13 +43,9 @@ async function transferView(items, ctx, { join = null } = {}) {
   const T = await lazy.link();
   const info = await T.shareInfo();
   if (!alive()) return;
-  if (!info) {
-    body.replaceChildren(
-      h('p.flag.info', '전송은 이 컴퓨터에서 전송 서버를 켜고 그 주소로 연 파일상자에서만 됩니다.'),
-      h('ol.steps',
-        h('li', '파일상자 폴더에서 명령 창을 열고 ', h('code', raw('npm run share')), ' 를 실행합니다.'),
-        h('li', '창에 나온 주소(예: http://localhost:8790)를 PC 브라우저에서 엽니다.'),
-        h('li', '이 도구를 다시 열면 QR 코드가 나옵니다.')));
+  const web = !info; // no share server here: meet through public relays
+  if (web && !window.isSecureContext) {
+    body.replaceChildren(h('p.flag.info', '이 주소에서는 전송을 쓸 수 없어요. https 주소나 이 컴퓨터(localhost)에서 연 파일상자에서 쓰세요.'));
     return;
   }
   let link = null;
@@ -69,7 +67,7 @@ async function transferView(items, ctx, { join = null } = {}) {
   const sendIn = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { const fs = [...sendIn.files]; sendIn.value = ''; sendFiles(fs.map(f => ({ name: f.name, blob: f }))); } });
 
   const STATE = {
-    waiting: '폰에서 QR 코드를 찍으세요. 같은 와이파이여야 합니다.',
+    waiting: web ? '폰에서 QR 코드를 찍으세요. 같은 와이파이면 가장 잘 됩니다.' : '폰에서 QR 코드를 찍으세요. 같은 와이파이여야 합니다.',
     connecting: '연결하는 중…',
     direct: '연결됨. 파일은 서버를 거치지 않고 바로 갑니다.',
     relay: '연결됨. 직접 연결이 안 돼서 이 컴퓨터의 전송 서버를 거쳐 보냅니다.',
@@ -78,7 +76,8 @@ async function transferView(items, ctx, { join = null } = {}) {
   };
   const again = h('button.btn', { type: 'button', id: 'xferAgain', hidden: true, onclick: () => restart() }, '새로 연결');
   const setStatus = (s, why) => {
-    status.textContent = t(why === 'replaced' ? '다른 탭에서 이 연결을 이어받았어요. 이 탭은 닫아도 됩니다.' : STATE[s] || s); status.dataset.state = s;
+    const whyText = { replaced: '다른 탭에서 이 연결을 이어받았어요. 이 탭은 닫아도 됩니다.', nodirect: T.ERR.noDirect, nosignal: T.ERR.noSignal, nohost: T.ERR.noHost }[why];
+    status.textContent = t(s === 'closed' && whyText ? whyText : why === 'replaced' ? whyText : STATE[s] || s); status.dataset.state = s;
     sendBtns.forEach(b => { b.disabled = !link?.ready; });
     again.hidden = s !== 'closed' && s !== 'left';
   };
@@ -159,15 +158,15 @@ async function transferView(items, ctx, { join = null } = {}) {
   }
 
   async function host() {
-    if (!await open(() => T.Link.host({ ...T.defaults }))) return;
-    const lan = info.lan || [];
+    if (!await open(() => T.Link.host({ ...T.defaults, web }))) return;
+    const lan = web ? [] : info.lan || [];
     const pick = h('select', { id: 'xferAddr', onchange: () => draw() }, lan.map(u => h('option', { value: u }, raw(u))));
-    const codeEl = h('b.xfer-code', raw(link.code));
+    const codeEl = h('b.xfer-code', raw(web ? T.showCode(link.code) : link.code));
     const urlEl = h('span.dupe-path');
     const pic = h('div.xfer-qr-img');
     async function draw() {
-      const base = pick.value || location.origin;
-      const url = `${base}/?join=${link.code}`;
+      // web: this very page (works under a sub-folder such as /filebox/); share server: this PC's Wi-Fi address
+      const url = web ? `${location.origin}${location.pathname}?join=${link.code}` : `${pick.value || location.origin}/?join=${link.code}`;
       urlEl.textContent = url;
       pic.innerHTML = await qrSvg(url); // the SVG is made here from our own text, not taken from anywhere
     }
@@ -177,10 +176,15 @@ async function transferView(items, ctx, { join = null } = {}) {
         h('p', '폰 카메라로 QR을 찍으세요. 또는 폰 브라우저에서 아래 주소를 엽니다.'),
         urlEl,
         h('p', t('연결 코드'), ' ', codeEl),
-        lan.length > 1 ? h('label.field', { for: 'xferAddr' }, h('span', '이 컴퓨터 주소'), pick) : null,
-        !lan.length ? h('p.flag.danger', '와이파이 주소를 찾지 못했어요. 이 컴퓨터가 와이파이에 연결돼 있는지 확인하세요.') : null,
-        h('p.hint', '집 와이파이에서만 쓰세요. 같은 와이파이의 누구나 이 주소에 들어올 수 있어요.'),
-        h('p.hint', 'Windows 방화벽이 물으면 "개인 네트워크"에서 허용을 누르세요.'),
+        ...(web ? [
+          h('p.hint', '연결을 잇는 메시지만 공개 중계 서버를 거치고, 암호화돼 있어요. 파일은 두 기기 사이로 바로 갑니다.'),
+          h('p.hint', '코드를 아는 사람은 누구나 들어올 수 있어요. 코드를 남에게 보여 주지 마세요.'),
+        ] : [
+          lan.length > 1 ? h('label.field', { for: 'xferAddr' }, h('span', '이 컴퓨터 주소'), pick) : null,
+          !lan.length ? h('p.flag.danger', '와이파이 주소를 찾지 못했어요. 이 컴퓨터가 와이파이에 연결돼 있는지 확인하세요.') : null,
+          h('p.hint', '집 와이파이에서만 쓰세요. 같은 와이파이의 누구나 이 주소에 들어올 수 있어요.'),
+          h('p.hint', 'Windows 방화벽이 물으면 "개인 네트워크"에서 허용을 누르세요.'),
+        ]),
       ].filter(Boolean)));
     await draw();
   }
@@ -194,7 +198,7 @@ async function transferView(items, ctx, { join = null } = {}) {
     if (join) await guest(join); else await host();
   }
 
-  const codeIn = h('input', { id: 'xferCode', maxlength: 6, autocomplete: 'off', inputmode: 'text', placeholder: 'ABC123', style: 'text-transform: uppercase' });
+  const codeIn = h('input', { id: 'xferCode', maxlength: 11, autocomplete: 'off', inputmode: 'text', placeholder: web ? 'ABCDE-FGHJK' : 'ABC123', style: 'text-transform: uppercase' });
   const joinForm = h('form.xfer-join', { onsubmit: e => { e.preventDefault(); link?.close(); link = null; qrBox.hidden = true; qrBox.replaceChildren(); join = codeIn.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); guest(join); } },
     h('label.field', { for: 'xferCode' }, h('span', '연결 코드로 들어가기'), codeIn), h('button.btn', { type: 'submit' }, '연결'));
 

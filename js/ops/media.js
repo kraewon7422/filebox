@@ -4,6 +4,9 @@ import { splitName, humanSize } from '../core/bytes.js';
 import { t } from '../i18n.js';
 
 const lazy = () => import('../lib/ffmpeg.js');
+const lazyFast = () => import('../lib/webcodecs.js');
+/** Which engines may run (tests switch the fast one off to check the ffmpeg path). */
+export const engines = { webcodecs: true, last: null };
 const isVideo = isKind('video');
 const isAudio = isKind('audio');
 const stem = it => splitName(it.name).stem;
@@ -104,6 +107,20 @@ defineOp({
   async run(items, params, ctx) {
     const outs = [];
     for (const it of items) {
+      // v9.2: the browser's own (often hardware) codecs first; ffmpeg.wasm when they can not do this file
+      if (engines.webcodecs) {
+        const label = t('{0}: 변환 중', { 0: it.name });
+        ctx.progress(0, label);
+        const W = await lazyFast();
+        const fast = await W.convertVideo(it.blob, { format: params.format, height: +params.height, quality: params.quality, mute: params.mute, signal: ctx.signal, onProgress: f => ctx.progress(f, label) });
+        checkCancel(ctx.signal);
+        if (fast) {
+          engines.last = `webcodecs:${fast.codec}`;
+          outs.push({ name: outName(it, params.format), blob: fast.blob, note: `${fmtTime(fast.duration)} · ${fast.width}×${fast.height}` });
+          continue;
+        }
+      }
+      engines.last = engines.webcodecs ? `ffmpeg (${(await lazyFast()).lastReason})` : 'ffmpeg';
       outs.push(await convert(it, ctx, (info, F) => {
         if (!info.video) throw F.userError(t('{0}: 영상을 찾지 못했어요.', { 0: it.name }));
         const crf = CRF[params.format][params.quality] ?? CRF[params.format].normal;

@@ -1,0 +1,56 @@
+# Publishes Filebox to GitHub Pages on every push to main.
+# vendor/ (the engines, ~95 MB) is not in git: it is rebuilt here from package-lock.json, so the site never
+# depends on anyone's computer. Unit tests must pass first; nothing is published if they fail.
+name: Publish to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Windows: the test-sample generator uses libarchive's Windows build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow numpy opencv-python-headless
+      - run: npm ci
+      - run: npm run vendor
+      - run: npm run samples
+      - run: npm test
+      # transfer without a server (local relay, no internet needed) and the built site under a sub-folder
+      - run: node tests/e2e.mjs v9-webtransfer
+      - run: node tests/deploy-check.mjs --here
+      - name: Collect the site (only the app; never tests, samples, bench or notes)
+        run: node scripts/site.mjs _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
