@@ -210,14 +210,25 @@ export async function writeZip(files) {
   if (files.length > 65535) throw new ZipError(`파일이 ${files.length.toLocaleString()}개라 ZIP 하나에 담을 수 없어요(최대 65,535개). 나눠서 묶어 주세요.`);
   const chunks = [], central = [];
   let off = 0;
-  for (const f of files) {
+  // v9.3: compress several files at once, and do not spend time on data that will not get smaller
+  const bodies = new Array(files.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < files.length) {
+      const i = next++, f = files[i];
+      bodies[i] = f.store || !(await worthDeflating(f.data)) ? null : await deflateRaw(f.data);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, files.length) }, lane));
+  for (const [i, f] of files.entries()) {
     const nameBytes = f.rawName || new TextEncoder().encode(f.path);
     const nonAscii = nameBytes.some(b => b > 127);
     const utf8 = f.rawName ? !!f.utf8 : nonAscii;
     const crc = crc32(f.data);
-    let body = f.store ? f.data : await deflateRaw(f.data);
-    let method = f.store ? 0 : 8;
-    if (!f.store && body.length >= f.data.length) { body = f.data; method = 0; }
+    let body = bodies[i] ?? f.data;
+    let method = bodies[i] ? 8 : 0;
+    bodies[i] = null;
+    if (method === 8 && body.length >= f.data.length) { body = f.data; method = 0; }
     let flags = utf8 ? 0x800 : 0;
     if (f.password != null) {
       flags |= 1;
@@ -249,6 +260,25 @@ export async function writeZip(files) {
   ev.setUint32(0, SIG_EOCD, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
   ev.setUint32(12, cd.length, true); ev.setUint32(16, off, true);
   return concat([...chunks, cd, eocd]);
+}
+
+/** Already-compressed formats (by their first bytes): stored as they are, as 7-Zip and Bandizip do. */
+export function looksCompressed(d) {
+  if (d.length < 12) return false;
+  const at = (o, ...v) => v.every((x, k) => d[o + k] === x);
+  return at(0, 0xff, 0xd8, 0xff) || at(0, 0x89, 0x50, 0x4e, 0x47) || at(0, 0x50, 0x4b, 0x03, 0x04) || at(0, 0x1f, 0x8b) ||
+    at(0, 0x37, 0x7a, 0xbc, 0xaf) || at(0, 0x52, 0x61, 0x72, 0x21) || at(4, 0x66, 0x74, 0x79, 0x70) || at(0, 0xfd, 0x37, 0x7a, 0x58) ||
+    at(0, 0x42, 0x5a, 0x68) || at(0, 0x28, 0xb5, 0x2f, 0xfd) || at(0, 0x1a, 0x45, 0xdf, 0xa3) || at(0, 0x49, 0x44, 0x33) ||
+    (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) || at(0, 0x4f, 0x67, 0x67, 0x53) || at(0, 0x66, 0x4c, 0x61, 0x43);
+}
+const SAMPLE = 64 * 1024;
+/** false when deflate would not save at least 3% (known formats, or a 64 KB trial run on a large file) */
+export async function worthDeflating(d) {
+  if (looksCompressed(d)) return false;
+  if (d.length <= 4 * SAMPLE) return true;
+  const mid = Math.floor(d.length / 2) - SAMPLE / 2;
+  const [a, b] = await Promise.all([deflateRaw(d.subarray(0, SAMPLE)), deflateRaw(d.subarray(mid, mid + SAMPLE))]);
+  return a.length + b.length < SAMPLE * 2 * 0.97;
 }
 
 export async function deflateRaw(bytes) {
