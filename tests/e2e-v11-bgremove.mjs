@@ -67,6 +67,20 @@ export default async function ({ browser, test, eq, ok }) {
       const m = await check('object', 'mask');
       ok(/_마스크\.png$/.test(m.name) && m.iou >= 0.98, JSON.stringify(m));
     });
+    await test('desk: a see-through picture saved on white keeps its clear parts white (not black)', async () => {
+      const r = await page.evaluate(async () => {
+        const F = window.filebox, c = new OffscreenCanvas(400, 300), g = c.getContext('2d');
+        g.fillStyle = '#c33'; g.beginPath(); g.arc(200, 150, 90, 0, 7); g.fill(); // a red disc, the rest fully transparent
+        const [it] = await F.addFiles([{ name: 'clear.png', blob: await c.convertToBlob({ type: 'image/png' }) }], { from: 'test' });
+        await new Promise(res => { const w = () => (it.det ? res() : setTimeout(w, 50)); w(); });
+        const [o] = await F.runOp('img-bg-remove', [it.id], { subject: 'object', output: 'white' });
+        const im = await createImageBitmap(o.blob), d = new OffscreenCanvas(im.width, im.height).getContext('2d');
+        d.drawImage(im, 0, 0);
+        const corner = [...d.getImageData(5, 5, 1, 1).data].slice(0, 3);
+        return corner;
+      });
+      ok(r.every(v => v > 245), 'corner ' + r);
+    });
     ok(errors.length === 0, errors.join('\n'));
     await page.close();
   }

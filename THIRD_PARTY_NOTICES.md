@@ -53,6 +53,9 @@ SOFTWARE.
 | pdf.js (pdfjs-dist) | Apache-2.0 | reading/drawing PDFs |
 | Pyodide | MPL-2.0 | running the HWP parser (js/py/hwp_fast.py, the author's own code) in the browser |
 | Pretendard | OFL-1.1 | UI font and main PDF font |
+| onnxruntime-web 1.31.1 | MIT | running the background-removal models (WebGPU, or the CPU) |
+| ormbg (onnx-community/ormbg-ONNX, fp16) | Apache-2.0 | background removal, "person". Modified at build time: MaxPool ceil_mode set to 0 (scripts/onnx-noceil.mjs; same output) |
+| BiRefNet V2 lite DIS5K (ZhengPeng7) | MIT | background removal, "object", unmodified |
 | DejaVu Sans | Bitstream Vera / public-domain style license | math and symbol fallback in PDFs |
 | Noto Sans KR (regular, bold) | OFL-1.1 | hanja and CJK symbol fallback in PDFs (〇 ㉠ …) and the sans font for HWP → PDF, downloaded only when needed |
 | tesseract.js 7 + tesseract.js-core 7 | Apache-2.0 | text recognition (OCR) |

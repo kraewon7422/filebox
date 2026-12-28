@@ -19,17 +19,19 @@ const sessions = {};
 async function download(url, onProgress) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`모델을 받지 못했어요 (${r.status}).`);
+  // content-length is only used for progress: a server that compresses the file sends fewer bytes than it holds
   const total = Number(r.headers.get('content-length')) || 0;
-  if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
-  const buf = new Uint8Array(total), reader = r.body.getReader();
+  if (!r.body) return new Uint8Array(await r.arrayBuffer());
+  const chunks = [], reader = r.body.getReader();
   let at = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    buf.set(value, at); at += value.length;
-    onProgress(at / total);
+    chunks.push(value); at += value.length;
+    if (total) onProgress(Math.min(0.99, at / total));
   }
-  return buf;
+  onProgress(1);
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
 async function session(name, onProgress, cpu) {
@@ -50,6 +52,8 @@ async function session(name, onProgress, cpu) {
 /** ImageBitmap (any size) → CHW float tensor at 1024×1024, normalised for the model */
 function tensor(bitmap, m) {
   const c = new OffscreenCanvas(SIZE, SIZE), g = c.getContext('2d');
+  g.fillStyle = '#fff'; // see-through parts of the picture count as white, not black
+  g.fillRect(0, 0, SIZE, SIZE);
   g.imageSmoothingQuality = 'high';
   g.drawImage(bitmap, 0, 0, SIZE, SIZE);
   bitmap.close();
@@ -68,6 +72,7 @@ async function run(name, bitmap, onProgress, cpu) {
   } catch (e) {
     if (ss.ep !== 'webgpu' || !ss.bytes) throw e;
     // a GPU that cannot run it after all: the CPU can
+    try { await ss.s.release(); } catch { /* already broken */ }
     sessions[ss.key] = { s: await ort.InferenceSession.create(ss.bytes, { executionProviders: ['wasm'] }), ep: 'wasm', bytes: ss.bytes, key: ss.key };
     ss = sessions[ss.key];
     out = await ss.s.run({ [ss.s.inputNames[0]]: input });

@@ -216,7 +216,11 @@ defineOp({
         part(0);
         const c = await L.decodeImage(it.blob, it.det.ext, { maxSide });
         const W = c.width, H = c.height;
-        const { mask, ep } = await B.maskOf(p.subject, await createImageBitmap(c), f => ctx.progress((i + f * 0.6) / items.length, t('모델 받는 중 {0}%', { 0: Math.round(f * 100) })));
+        const bmp = await createImageBitmap(c);
+        checkCancel(ctx.signal); // Stop pressed while the picture was opening: do not start the model
+        const { mask, ep } = await B.maskOf(p.subject, bmp, f => (f < 1
+          ? ctx.progress((i + f * 0.6) / items.length, t('모델 받는 중 {0}%', { 0: Math.round(f * 100) }))
+          : part(0.6)));
         checkCancel(ctx.signal);
         part(0.8);
         // the 1024×1024 mask, stretched back to the picture's size (smooth edges)
@@ -236,7 +240,7 @@ defineOp({
         for (let k = 0; k < d.length; k += 4) {
           const a = alpha[k];
           if (p.output === 'mask') { d[k] = d[k + 1] = d[k + 2] = a; d[k + 3] = 255; }
-          else if (p.output === 'white') { const f = a / 255; d[k] = d[k] * f + 255 * (1 - f); d[k + 1] = d[k + 1] * f + 255 * (1 - f); d[k + 2] = d[k + 2] * f + 255 * (1 - f); d[k + 3] = 255; }
+          else if (p.output === 'white') { const f = (a / 255) * (d[k + 3] / 255); /* a see-through source pixel is not black */ d[k] = d[k] * f + 255 * (1 - f); d[k + 1] = d[k + 1] * f + 255 * (1 - f); d[k + 2] = d[k + 2] * f + 255 * (1 - f); d[k + 3] = 255; }
           else d[k + 3] = Math.min(d[k + 3], a);
         }
         g.putImageData(px, 0, 0);

@@ -157,9 +157,18 @@ writeFileSync(join(out, 'libreoffice/LICENSE.txt'),
     let data = existsSync(file) ? readFileSync(file) : null;
     if (!data || sha(data) !== m.sha) {
       console.log('downloading', m.to, '…');
-      const r = await fetch(m.url);
-      if (!r.ok) { console.error('MODEL DOWNLOAD FAILED', m.to, r.status); process.exitCode = 1; continue; }
-      data = Buffer.from(await r.arrayBuffer());
+      data = null;
+      for (let attempt = 1; attempt <= 3 && !data; attempt++) { // one dropped connection must not fail a deploy
+        try {
+          const r = await fetch(m.url, { signal: AbortSignal.timeout(300000) });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          data = Buffer.from(await r.arrayBuffer());
+        } catch (e) {
+          console.error(`download ${m.to} attempt ${attempt} failed: ${e.message}`);
+          if (attempt < 3) await new Promise(res => setTimeout(res, 5000 * attempt));
+        }
+      }
+      if (!data) { console.error('MODEL DOWNLOAD FAILED', m.to); process.exitCode = 1; continue; }
       if (sha(data) !== m.sha) { console.error('MODEL HASH MISMATCH', m.to); process.exitCode = 1; continue; }
       writeFileSync(file, data);
     }
@@ -171,16 +180,32 @@ writeFileSync(join(out, 'libreoffice/LICENSE.txt'),
     writeFileSync(join(out, 'bgremove', m.to), buf);
     n++; bytes += buf.length;
   }
+  const MIT = (who) => `MIT License\n\nCopyright (c) ${who}\n\n` +
+    'Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated\n' +
+    'documentation files (the "Software"), to deal in the Software without restriction, including without limitation\n' +
+    'the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and\n' +
+    'to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\n' +
+    'The above copyright notice and this permission notice shall be included in all copies or substantial portions of\n' +
+    'the Software.\n\n' +
+    'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO\n' +
+    'THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n' +
+    'AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF\n' +
+    'CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS\n' +
+    'IN THE SOFTWARE.\n';
+  // the full Apache-2.0 text, from a package that ships it (tesseract.js is Apache-2.0 too)
+  const APACHE = readFileSync(join(nm, 'tesseract.js', 'LICENSE.md'), 'utf8');
+  if (!/Apache License\s+Version 2\.0/.test(APACHE)) throw new Error('Apache-2.0 text not found');
   writeFileSync(join(out, 'ort/LICENSE.txt'),
-    'onnxruntime-web 1.31.1, MIT License, Copyright (c) Microsoft Corporation.\n' +
-    'Source: https://github.com/microsoft/onnxruntime (npm package onnxruntime-web). Files are unmodified.\n');
+    'onnxruntime-web 1.31.1 (https://github.com/microsoft/onnxruntime, npm onnxruntime-web). Files are unmodified.\n\n' +
+    MIT('Microsoft Corporation'));
   writeFileSync(join(out, 'bgremove/LICENSE.txt'),
     'person.onnx: ormbg by schirrmacher, Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).\n' +
     '  Source: https://huggingface.co/onnx-community/ormbg-ONNX (onnx/model_fp16.onnx, revision 034e2d8).\n' +
     '  Modified: the ceil_mode attribute of every MaxPool node is set to 0 (same output for the 1024x1024 input;\n' +
     '  needed for WebGPU). See scripts/onnx-noceil.mjs.\n' +
     'object.onnx: BiRefNet V2 lite (DIS5K) by Peng Zheng et al., MIT License, Copyright (c) 2025 Peng Zheng.\n' +
-    '  Source: https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K (onnx/model_fp16.onnx, revision d7cd1a5), unmodified.\n');
+    '  Source: https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K (onnx/model_fp16.onnx, revision d7cd1a5), unmodified.\n' +
+    '\n==== object.onnx ====\n' + MIT('2025 Peng Zheng') + '\n==== person.onnx ====\n' + APACHE);
 }
 // The HWP parser is our own file (copied from hwp-mcp); it lives in js/py/, not vendor/.
 console.log(`vendor: ${n}/${FILES.length + 2} entries, ${(bytes / 1048576).toFixed(1)} MB`);

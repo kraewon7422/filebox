@@ -10,7 +10,10 @@ function getWorker() {
     if (!p) return;
     if ('progress' in data) { p.onProgress?.(data.progress); return; }
     pending.delete(data.id);
-    if (data.ok) p.resolve(data); else p.reject(new Error(data.error));
+    if (data.ok) { p.resolve(data); return; }
+    p.reject(new Error(data.error));
+    // a failed run may leave a broken engine (GPU lost, out of memory): start clean next time
+    if (!pending.size) { worker.terminate(); worker = null; }
   };
   worker.onerror = e => {
     for (const p of pending.values()) p.reject(new Error(`배경 지우기 엔진 오류: ${e.message || '불러오지 못했어요'}`));

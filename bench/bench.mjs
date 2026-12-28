@@ -52,6 +52,8 @@ async function add(page, paths) {
   const input = await page.$('#file');
   for (let i = 0; i < paths.length; i += 100) await input.uploadFile(...paths.slice(i, i + 100));
   await page.waitForFunction(n => window.filebox.state.items.length >= n, { timeout: 600000 }, before + paths.length);
+  // the background checks of freshly added files (type, privacy scan) finish first: a run measures only the tool
+  await page.waitForFunction(() => window.filebox.state.items.every(i => !i.annotating && i.det), { timeout: 600000 });
   return page.evaluate(names => names.map(n => [...window.filebox.state.items].reverse().find(i => i.name === n).id), paths.map(p => basename(p)));
 }
 /** run an op on item ids; returns { ms, outs: [{name, size}] } and leaves the results on the workbench */

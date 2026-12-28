@@ -1,5 +1,5 @@
 # Publishes Filebox to GitHub Pages on every push to main.
-# vendor/ (the engines, ~95 MB) is not in git: it is rebuilt here from package-lock.json, so the site never
+# vendor/ (the engines and models, ~395 MB) is not in git: it is rebuilt here from package-lock.json, so the site never
 # depends on anyone's computer. Unit tests must pass first; nothing is published if they fail.
 name: Publish to GitHub Pages
 
@@ -33,6 +33,12 @@ jobs:
           python-version: '3.12'
       - run: pip install pillow numpy opencv-python-headless
       - run: npm ci
+      # the background-removal models (160 MB from Hugging Face, SHA-256 checked) are kept between runs
+      - uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: models-${{ hashFiles('scripts/vendor.mjs') }}
+          restore-keys: models-
       - run: npm run vendor
       - run: npm run samples
       - run: npm test
