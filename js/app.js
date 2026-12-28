@@ -31,7 +31,7 @@ async function addFiles(list, { from = null, note = null, select = true } = {}) 
 function annotate(items) {
   for (const it of items) {
     it.annotating = ANNOTATORS.length > 0;
-    Promise.allSettled(ANNOTATORS.map(fn => fn(it))).then(rs => {
+    Promise.allSettled(ANNOTATORS.map(fn => fn(it, { items: () => state.items }))).then(rs => {
       for (const r of rs) if (r.status === 'rejected') console.warn('annotate', it.name, r.reason);
       it.annotating = false;
       if (state.items.includes(it)) render();
@@ -169,6 +169,7 @@ function makeCtx(op, ctrl) {
     ask,
     sheet: title => openSheet(title),
     add: (outs, fromName) => addFiles(outs, { from: fromName || op.title }),
+    items: () => state.items,
     remove: ids => removeItems(new Set(ids)),
   };
 }

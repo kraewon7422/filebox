@@ -77,6 +77,13 @@ export async function overflowScan(page, scope = 'body') {
         problems.push(`clipped text: ${el.tagName}.${el.className} "${el.textContent.slice(0, 30)}"`);
       }
     }
+    // short names (no spaces, ≤ 24 chars) must sit on one line: catches columns squeezed by mistake
+    for (const el of root ? root.querySelectorAll('.item-name, .arow .path') : []) {
+      const t = (el.textContent || '').trim();
+      if (!t || /\s/.test(t) || [...t].length > 24 || !visible(el)) continue;
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 20;
+      if (el.getBoundingClientRect().height > lh * 1.5) problems.push(`short name wraps: "${t}"`);
+    }
     // sibling overlap among flex/grid children
     for (const parent of root ? root.querySelectorAll('*') : []) {
       if (parent.closest('svg')) continue;

@@ -4,12 +4,15 @@
 //   await a.extract(entry, {password}) → Uint8Array
 //   await a.extractMany(entries, {password}) → Map(entry → Uint8Array)
 // zip / tar / gz: our own readers (raw names → CP949 repair, no full load).
+// alz / egg (ALZip): our own readers ported from alkegi/unalz, unegg, libazo (MIT), incl. split parts.
 // Everything else (7z, rar, cab, iso, bz2, xz, zst, lzh, arj, wim…) and zip methods we don't do
 // (AES, bzip2, deflate64, lzma): 7-Zip 24.09 compiled to WASM, injected via setSevenZip().
 import { readZip, extractEntry, needsFallback, PasswordError, ZipError } from './zip.js';
 import { readTar, extractTarEntry, isTar } from './tar.js';
 import { readAt, concat, splitName } from './bytes.js';
 import { decodeName, safePath } from './names.js';
+import { openEgg } from './egg.js';
+import { openAlz } from './alz.js';
 
 /** sevenZip: { list(blob, name, password) → {entries,…}, extract(blob, name, password, paths|null) → [{path,data}] } */
 let sevenZip = null;
@@ -19,15 +22,17 @@ export { PasswordError, ZipError };
 export class ArchiveError extends Error {}
 
 const SEVEN_EXTS = new Set(['7z', 'rar', 'cab', 'iso', 'xar', 'ar', 'rpm', 'lzh', 'arj', 'bz2', 'xz', 'zst', 'wim', 'dmg', 'cpio', 'lzma', 'z']);
-export const ARCHIVE_EXTS = new Set(['zip', 'tar', 'gz', ...SEVEN_EXTS]);
+export const ARCHIVE_EXTS = new Set(['zip', 'tar', 'gz', 'alz', 'egg', ...SEVEN_EXTS]);
 const ZIP_CONTAINERS = new Set(['zip', 'jar', 'apk', 'docx', 'xlsx', 'pptx', 'hwpx', 'epub', 'odt', 'ods', 'odp', 'ipa', 'xps']);
 
 export function canOpen(det) {
   return !!det && (ARCHIVE_EXTS.has(det.ext) || ZIP_CONTAINERS.has(det.ext));
 }
 
-export async function openArchive(blob, det, { name = '', password } = {}) {
+export async function openArchive(blob, det, { name = '', password, volumes = [] } = {}) {
   const ext = det?.ext;
+  if (ext === 'egg') return openEgg(blob, { name, password, volumes });
+  if (ext === 'alz') return openAlz(blob, { name, password, volumes });
   if (ext === 'tar') return tarArchive(blob);
   if (ext === 'gz') return gzArchive(blob, name);
   if (SEVEN_EXTS.has(ext)) return sevenArchive(blob, name || `archive.${ext}`, password);

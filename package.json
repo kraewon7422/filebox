@@ -12,6 +12,7 @@
     "serve": "python -m http.server 8790"
   },
   "devDependencies": {
+    "@expo-google-fonts/noto-sans-kr": "^0.4.4",
     "@ffmpeg/core": "^0.13.0",
     "@ffmpeg/ffmpeg": "^0.13.0",
     "@ffmpeg/util": "^0.13.0",

@@ -15,14 +15,39 @@ setSevenZip(sevenZipClient);
 const TRAY_LIMIT = 400; // more than this many files → suggest a ZIP instead of flooding the tray
 const ENC_LABEL = { cp949: 'CP949(한국어 Windows)', shift_jis: 'Shift-JIS(일본어)', gbk: 'GBK(중국어)' };
 
+/* ───────── split ALZip archives: name.alz + name.a00, name.a01 … / name.vol1.egg, name.vol2.egg … ───────── */
+const EGG_VOL = /^(.*)\.vol(\d+)\.egg$/i;
+const ALZ_PART = /^(.*)\.a(\d\d)$/i;
+/** Which part of a split archive this item is: {base, n} (n = 1 for the first part), or null. */
+export function splitPart(it) {
+  let m = EGG_VOL.exec(it.name);
+  if (m) return { kind: 'egg', base: m[1].toLowerCase(), n: Number(m[2]) };
+  m = ALZ_PART.exec(it.name);
+  if (m) return { kind: 'alz', base: m[1].toLowerCase(), n: Number(m[2]) + 2 };
+  if (it.det?.ext === 'alz') return { kind: 'alz', base: splitName(it.name).stem.toLowerCase(), n: 1 };
+  return null;
+}
+/** The other parts of a split archive found on the tray, in order (may be empty). */
+function volumesFor(it, items = []) {
+  const me = splitPart(it);
+  if (!me || me.n !== 1) return [];
+  return items.map(o => ({ o, p: o === it ? null : splitPart(o) }))
+    .filter(x => x.p && x.p.kind === me.kind && x.p.base === me.base && x.p.n > 1)
+    .sort((a, b) => a.p.n - b.p.n).map(x => x.o.blob);
+}
+/** A later part (.a00, .vol2.egg): not opened on its own. */
+const isLaterPart = it => (splitPart(it)?.n ?? 1) > 1;
+
 /** Open an archive, asking for a password when the listing itself is locked. Caches on the item. */
 async function openItem(it, ctx, password) {
-  if (it._archive && password === undefined) return it._archive;
+  const volumes = volumesFor(it, ctx?.items?.());
+  if (it._archive && password === undefined && (it._archiveVols ?? 0) === volumes.length) return it._archive;
   for (let pw = password, tries = 0; ; tries++) {
     try {
-      const a = await openArchive(it.blob, it.det, { name: it.name, password: pw });
+      const a = await openArchive(it.blob, it.det, { name: it.name, password: pw, volumes });
       a.password = pw;
       it._archive = a;
+      it._archiveVols = volumes.length;
       return a;
     } catch (e) {
       if (!(e instanceof PasswordError) || !ctx?.ask || tries > 4) throw e;
@@ -37,21 +62,34 @@ function riskOf(a) {
 }
 
 /* ───────── background annotation: risk + name repair flags on the tray row ───────── */
-defineAnnotator(async it => {
+defineAnnotator(annotateArchive);
+async function annotateArchive(it, env) {
+  if (isLaterPart(it)) {
+    it.flags = [['info', `나눠진 압축의 ${splitPart(it).n}번째 조각 — 첫 조각과 같이 두세요`]];
+    // a part arrived after the first one: check the first part again so its flag stops asking
+    const me = splitPart(it);
+    const first = env?.items?.().find(o => { const p = splitPart(o); return p && p.n === 1 && p.kind === me.kind && p.base === me.base; });
+    if (first) { first._archive = null; await annotateArchive(first, env); }
+    return;
+  }
   if (!canOpen(it.det) || it.det.kind !== 'archive') return;
   // Cheap for zip/tar (central directory / headers only). Others go through the worker.
   // Single-stream compressors must be fully decompressed to look inside: only do that for small ones.
   if (['gz', 'xz', 'bz2', 'zst', 'lzma', 'z'].includes(it.det.ext) && it.blob.size > 8 * 2 ** 20) return;
   let a;
-  try { a = await openArchive(it.blob, it.det, { name: it.name }); }
+  const volumes = volumesFor(it, env?.items?.());
+  try { a = await openArchive(it.blob, it.det, { name: it.name, volumes }); }
   catch (e) {
-    it.flags = [[e instanceof PasswordError ? 'warn' : 'danger', e instanceof PasswordError ? '목록까지 암호로 잠김' : `열 수 없음: ${e.message}`]];
+    const missingPart = /조각/.test(e.message);
+    it.flags = [[e instanceof PasswordError || missingPart ? 'warn' : 'danger', e instanceof PasswordError ? '목록까지 암호로 잠김' : missingPart ? e.message : `열 수 없음: ${e.message}`]];
     return;
   }
   it._archive = a;
+  it._archiveVols = volumes.length;
   const r = riskOf(a);
   const flags = [];
-  const repaired = a.entries.filter(e => e.repaired).length;
+  // ALZip always stores CP949 names on purpose: decoding them is normal, not a repair
+  const repaired = ['alz', 'egg'].includes(a.type) ? 0 : a.entries.filter(e => e.repaired).length;
   if (r.level === 'danger') flags.push(['danger', r.summary.find(s => s[0] === 'danger')?.[1] || '위험한 파일이 있어요']);
   else if (r.level === 'warn') flags.push(['warn', r.summary.find(s => s[0] === 'warn')?.[1] || '주의할 파일이 있어요']);
   if (repaired) flags.push(['ok', `깨진 한글 이름 ${repaired}개 복구`]);
@@ -59,7 +97,7 @@ defineAnnotator(async it => {
   flags.push(['info', `파일 ${r.totals.files.toLocaleString()}개 · 풀면 ${humanSize(r.totals.usize)}`]);
   it.flags = flags;
   it.meta = { ...(it.meta || {}), repaired, risk: r.level, files: r.totals.files };
-});
+}
 
 /** Turn entry paths into safe, unique output names. */
 function uniqueNames(entries, prefix = '') {

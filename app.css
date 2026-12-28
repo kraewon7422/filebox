@@ -197,7 +197,8 @@ dialog::backdrop { background: rgb(20 15 5 / .45); }
   .panel { padding: 16px 0 20px; }
   .tag { flex-basis: 100%; font-size: var(--fs-0); }
   .panel { position: static; max-height: none; overflow: visible; }
-  .item { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "cb ext main" "flags flags act"; row-gap: 4px; }
+  /* the flags row spans the flexible column too, so long flags never widen the badge column */
+  .item { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "cb ext main main" "flags flags flags act"; row-gap: 4px; }
   .item > input { grid-area: cb; }
   .item > .ext { grid-area: ext; }
   .item > .item-main { grid-area: main; }

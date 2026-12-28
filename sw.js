@@ -2,18 +2,44 @@
 // - App files (APP list): precached at install, then network-first so updates land.
 // - vendor/ engines: cache-first, stored the first time a tool needs them (versioned cache).
 // tests/unit-sw.mjs fails if a js/ file is missing from APP — keep the list complete.
-const VERSION = 'filebox-app-v2';
+const VERSION = 'filebox-app-v3';
 const VENDOR = 'filebox-vendor-v1';
 const APP = [
   './', 'index.html', 'app.css', 'manifest.webmanifest', 'icon.svg',
-  'js/app.js', 'js/ui.js',
-  'js/core/archive.js', 'js/core/bytes.js', 'js/core/cfb.js', 'js/core/detect.js', 'js/core/names.js',
-  'js/core/risk.js', 'js/core/sevenzip-engine.js', 'js/core/tar.js', 'js/core/zip.js',
+  'js/app.js',
+  'js/core/aes.js',
+  'js/core/alz.js',
+  'js/core/archive.js',
+  'js/core/azo.js',
+  'js/core/bytes.js',
+  'js/core/bzip2.js',
+  'js/core/cfb.js',
+  'js/core/detect.js',
+  'js/core/egg.js',
+  'js/core/lea.js',
+  'js/core/lzma.js',
+  'js/core/names.js',
+  'js/core/risk.js',
+  'js/core/sevenzip-engine.js',
+  'js/core/tar.js',
+  'js/core/textpdf.js',
+  'js/core/volumes.js',
+  'js/core/zip.js',
+  'js/lib/hwp-client.js',
   'js/lib/sevenzip-client.js',
-  'js/ops/archive.js', 'js/ops/basic.js', 'js/ops/index.js', 'js/ops/registry.js',
+  'js/lib/worker-rpc.js',
+  'js/ops/archive.js',
+  'js/ops/basic.js',
+  'js/ops/docs.js',
+  'js/ops/index.js',
+  'js/ops/registry.js',
+  'js/py/hwp_fast.py',
+  'js/ui.js',
+  'js/workers/hwp.worker.js',
   'js/workers/sevenzip.worker.js',
 ];
 const FONTS = ['vendor/fonts/Pretendard-Regular.woff2', 'vendor/fonts/Pretendard-SemiBold.woff2', 'vendor/fonts/Pretendard-Bold.woff2'];
+// Big engines (7-Zip, Pyodide, PDF fonts …) are cached the first time a tool uses them.
 
 self.addEventListener('install', e => {
   e.waitUntil(Promise.all([
