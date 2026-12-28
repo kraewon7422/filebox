@@ -186,12 +186,16 @@ function group(pages) {
     for (const r of ranges) {
       const f = { group: groupOf(r.text, r.kind, r.label), text: r.text, boxes: boxesFor(r, p.read.segs, p.read.text) };
       if (!f.boxes.length) continue;
-      // also one place when the readings spell it a little differently (two OCR readings of one name): same
-      // kind, mostly the same spot. The first one found (the fused reading) names it; the misread adds no group.
-      const same = p.finds.find(k => (k.group === f.group && k.boxes.some(b => f.boxes.some(c => overlaps(b, c))))
-        || (k.group.kind === f.group.kind && k.boxes.some(b => f.boxes.some(c => shared(b, c) > 0.6))));
-      if (same) { for (const c of f.boxes) if (!same.boxes.some(b => shared(b, c, true) > 0.9)) same.boxes.push(c); } // copies of one box are not stacked
-      else p.finds.push(f);
+      // (two readings that spell one spot differently stay two finds: each spelling must be hidden everywhere,
+      // file name included)
+      const same = p.finds.find(k => k.group === f.group && k.boxes.some(b => f.boxes.some(c => overlaps(b, c))));
+      if (same) {
+        for (const c of f.boxes) {
+          const twin = same.boxes.find(b => shared(b, c, true) > 0.9); // a copy of a kept box: widen it, do not stack
+          if (twin) Object.assign(twin, { x0: Math.min(twin.x0, c.x0), y0: Math.min(twin.y0, c.y0), x1: Math.max(twin.x1, c.x1), y1: Math.max(twin.y1, c.y1) });
+          else same.boxes.push(c);
+        }
+      } else p.finds.push(f);
     }
     // a repeat spelled differently ("홍 길 동") has the same core, so it joins the group of the value it repeats
     for (const f of p.finds) f.group.count++;

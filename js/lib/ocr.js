@@ -197,7 +197,7 @@ async function run(image, onProgress, signal) {
       [a, b] = await Promise.race([Promise.all([ko.recognize(src, {}, { blocks: true }), mix.recognize(src, {}, { blocks: true })]), gaveUp]);
     } catch (e) {
       if (workersP) { const p = workersP; workersP = null; p.then(w => { w.ko.terminate().catch(() => {}); w.mix.terminate().catch(() => {}); }, () => {}); }
-      throw e;
+      throw e instanceof Error || e instanceof DOMException ? e : new Error(String(e)); // tesseract rejects with a plain string
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
