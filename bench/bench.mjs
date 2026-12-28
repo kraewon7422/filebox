@@ -9,6 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, appendFileSync, rmSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { startServer, launch, openApp, root } from '../tests/lib.mjs';
 
 const C = join(root, 'bench', 'corpus');
@@ -237,23 +238,28 @@ function report() {
   console.log(Object.keys(all));
 }
 
-/* ── main ── */
-const [label = 'before', ...want] = process.argv.slice(2);
-if (label === 'report') { report(); process.exit(0); }
-const server = await startServer();
-const browser = await launch();
-try {
-  for (const name of want.length ? want : Object.keys(SECTIONS)) {
-    const t = Date.now();
-    process.stdout.write(`${name}… `);
-    let res;
-    try { res = await SECTIONS[name](browser); } catch (e) { res = { error: String(e.message || e).slice(0, 400) }; }
-    const file = join(RES, `${label}-${name}.json`);
-    writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...res }, null, 1));
-    console.log(`${((Date.now() - t) / 1000).toFixed(0)}s`, JSON.stringify(res));
+/* ── main (only when run directly: other scripts import cer()) ── */
+async function main() {
+  const [label = 'before', ...want] = process.argv.slice(2);
+  if (label === 'report') { report(); return; }
+  const bad = want.filter(w => !SECTIONS[w]);
+  if (bad.length) throw new Error(`unknown section: ${bad.join(', ')} (have: ${Object.keys(SECTIONS).join(', ')})`);
+  const server = await startServer();
+  const browser = await launch();
+  try {
+    for (const name of want.length ? want : Object.keys(SECTIONS)) {
+      const t = Date.now();
+      process.stdout.write(`${name}… `);
+      let res;
+      try { res = await SECTIONS[name](browser); } catch (e) { res = { error: String(e.message || e).slice(0, 400) }; }
+      const file = join(RES, `${label}-${name}.json`);
+      writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...res }, null, 1));
+      console.log(`${((Date.now() - t) / 1000).toFixed(0)}s`, JSON.stringify(res));
+    }
+  } finally {
+    await browser.close();
+    server.stop();
+    rmSync(join(OUTD, 'unzip'), { recursive: true, force: true }); rmSync(join(OUTD, 'untar'), { recursive: true, force: true });
   }
-} finally {
-  await browser.close();
-  server.stop();
-  rmSync(join(OUTD, 'unzip'), { recursive: true, force: true }); rmSync(join(OUTD, 'untar'), { recursive: true, force: true });
 }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

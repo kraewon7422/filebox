@@ -189,6 +189,31 @@ def make_ocr():
             name = f"page{i + 1}-{kind}.{'jpg' if kind == 'photo' else 'png'}"
             degrade(page, kind).save(d / name)
             truth[name] = "\n".join([title] + lines)
+    # v9.4: English and mixed pages, so the language choice is judged fairly (added after the Korean pages:
+    # those stay identical)
+    EN_S = ["The results were checked", "Each sample was measured", "The server returned the file", "The team reviewed the plan",
+            "The library was updated", "The test passed on every device", "The report lists the main steps", "The file was compressed"]
+    EN_T = ["three times before lunch.", "with a new tool.", "in less than two seconds.", "after the meeting on May 14.",
+            "and saved to the shared folder.", "without any errors.", "at 23.5 degrees.", "for about 120 users."]
+    TERMS = ["Python", "API", "CPU", "GitHub", "JSON", "Wi-Fi", "PDF", "OCR", "USB-C", "HTML"]
+    for i in range(2):
+        title = f"Weekly Report {i + 1}"
+        lines = []
+        for _ in range(14):
+            lines += wrap(" ".join(f"{rng.choice(EN_S)} {rng.choice(EN_T)}" for _ in range(3)), n=64)
+        for kind in ["clean", "photo"]:
+            name = f"page{5 + i}-en-{kind}.{'jpg' if kind == 'photo' else 'png'}"
+            degrade(text_page(lines[:34], bold_title=title), kind).save(d / name)
+            truth[name] = "\n".join([title] + lines[:34])
+    for i in range(2):
+        title = f"{rng.choice(TERMS)} 실습 보고서 {i + 1}"
+        lines = []
+        for _ in range(8):
+            lines += wrap(" ".join(f"{rng.choice(TERMS)} {rng.choice(SUBJ)}{rng.choice(VERB)}. {rng.choice(TAIL)}" for _ in range(2)))
+        for kind in ["clean", "photo"]:
+            name = f"page{7 + i}-mix-{kind}.{'jpg' if kind == 'photo' else 'png'}"
+            degrade(text_page(lines[:34], bold_title=title), kind).save(d / name)
+            truth[name] = "\n".join([title] + lines[:34])
     (d / "truth.json").write_text(json.dumps(truth, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"ocr: {len(truth)} pages")
 
