@@ -35,18 +35,33 @@ defineOp({
   ],
   async run(items, p, ctx) {
     const I = await lib();
+    // the browser decodes and encodes on its own threads: keep a few pictures in flight (order and names unchanged)
+    const done = new Array(items.length);
+    let next = 0, finished = 0;
+    const lanes = Math.max(1, Math.min(4, items.length, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+    const lane = async () => {
+      while (next < items.length) {
+        const i = next++, it = items[i];
+        checkCancel(ctx.signal);
+        const ext = p.format === 'keep' ? (MIME[it.det.ext] ? it.det.ext : 'jpg') : p.format;
+        const c = I.resizeCanvas(await I.decodeImage(it.blob, it.det.ext), p.maxSide);
+        const bytes = await I.encodeCanvas(c, ext, p.quality / 100);
+        done[i] = { ext, bytes, w: c.width, h: c.height };
+        c.width = c.height = 0; // free the pixels now, not at the end of the batch
+        finished++;
+        ctx.progress(finished / items.length, `${it.name} (${finished}/${items.length})`);
+      }
+    };
+    await Promise.all(Array.from({ length: lanes }, lane));
+    checkCancel(ctx.signal);
     const out = [];
     const used = new Set();
     for (const [i, it] of items.entries()) {
-      checkCancel(ctx.signal);
-      ctx.progress(i / items.length, `${it.name} (${i + 1}/${items.length})`);
-      const ext = p.format === 'keep' ? (MIME[it.det.ext] ? it.det.ext : 'jpg') : p.format;
-      const c = I.resizeCanvas(await I.decodeImage(it.blob, it.det.ext), p.maxSide);
-      const bytes = await I.encodeCanvas(c, ext, p.quality / 100);
+      const { ext, bytes, w, h } = done[i];
       let name = renameWith(p.rename, it, i, items.length, ext);
       for (let k = 2; used.has(name.toLowerCase()); k++) name = renameWith(`${p.rename || '{name}'}(${k})`, it, i, items.length, ext);
       used.add(name.toLowerCase());
-      out.push({ name, blob: new Blob([bytes], { type: MIME[ext] }), note: `${c.width}×${c.height} · ${humanSize(it.blob.size)} → ${humanSize(bytes.length)}` });
+      out.push({ name, blob: new Blob([bytes], { type: MIME[ext] }), note: `${w}×${h} · ${humanSize(it.blob.size)} → ${humanSize(bytes.length)}` });
     }
     return out;
   },
