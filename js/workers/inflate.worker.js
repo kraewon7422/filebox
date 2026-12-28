@@ -36,11 +36,13 @@ function unpack({ id, buf, base, list }) {
       let o;
       if (method === 0) o = c.slice();
       else {
-        try { o = inflateSync(c, { out: new Uint8Array(usize) }); } catch { outs.push({ err: 'corrupt' }); continue; }
+        // one spare byte: a stream that goes on past the declared size fills it and is refused (fflate would
+        // otherwise stop quietly at the buffer's end and the cut-off file could pass a matching CRC)
+        try { o = inflateSync(c, { out: new Uint8Array(usize + 1) }); } catch { outs.push({ err: 'corrupt' }); continue; }
         if (o.length !== usize) { outs.push({ err: 'corrupt' }); continue; }
       }
       if (crc32(o) !== crc) { outs.push({ err: 'crc' }); continue; }
-      if (o.byteOffset !== 0 || o.byteLength !== o.buffer.byteLength) o = o.slice();
+      if (o.byteOffset !== 0 || o.buffer.byteLength > o.byteLength + 1) o = o.slice(); // own buffer (the spare byte may stay)
       outs.push({ data: o }); moved.push(o.buffer);
     }
     self.postMessage({ id, outs }, moved);

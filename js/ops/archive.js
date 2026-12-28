@@ -180,7 +180,7 @@ async function extractWithPassword(a, entries, password, ctx, onProgress) {
   for (let tries = 0; ; tries++) {
     let done = 0;
     try {
-      const m = await a.extractMany(entries, { password: pw, onEach: () => { checkCancel(ctx.signal); onProgress?.(++done); } });
+      const m = await a.extractMany(entries, { password: pw, signal: ctx.signal, onEach: () => { checkCancel(ctx.signal); onProgress?.(++done); } });
       a.password = pw;
       return m;
     } catch (e) {

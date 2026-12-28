@@ -27,7 +27,7 @@ self.onmessage = async ({ data: { id, cmd, type, blob, name, password, volumes, 
       let done = 0;
       const m = await a.extractMany(list, { password, onEach: () => self.postMessage({ id, progress: ++done }) });
       const out = indexes.map((i, k) => m.get(list[k]) ?? null);
-      reply(out, out.filter(Boolean).map(d => d.buffer));
+      reply(out, [...new Set(out.filter(Boolean).map(d => d.buffer))]); // solid EGG: files can share one buffer
     } else if (cmd === 'close') {
       open.delete(handle);
       reply(true);

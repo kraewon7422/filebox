@@ -533,10 +533,21 @@ async function redactView(items, ctx) {
 }
 
 /* text files: count personal info right away (cheap) */
-defineAnnotator(async (it) => {
+// v9.3: the flag only says "worth a look": scan the first 64 KB ("N건+" when the file is longer; the tool itself
+// reads everything), one file at a time with a pause between, so 600 unpacked text files do not freeze the page
+const PII_PEEK = 64 * 1024;
+let piiQueue = Promise.resolve(), piiSince = 0;
+// hand the page back after ~12 ms of scanning (a MessageChannel turn, not setTimeout's 4 ms minimum)
+const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+defineAnnotator(it => {
   if (!isTxt(it) || it.blob.size > 2 * 2 ** 20) return;
-  const n = findPii(await readText(it.blob, 2 * 2 ** 20)).length;
-  if (n) it.flags = [...(it.flags || []), Object.assign(['warn', t('개인정보 {0}건', { 0: n })], { pii: true })];
+  const job = piiQueue.then(async () => {
+    const n = findPii(await readText(it.blob, PII_PEEK)).length;
+    if (n) it.flags = [...(it.flags || []), Object.assign(['warn', t(it.blob.size > PII_PEEK ? '개인정보 {0}건+' : '개인정보 {0}건', { 0: n })], { pii: true })];
+    if (performance.now() - piiSince > 12) { await breathe(); piiSince = performance.now(); } // let the page draw and take clicks
+  });
+  piiQueue = job.catch(() => {});
+  return job;
 });
 
 export const _test = { boxesFor, group, safeStem, KIND_SETS };

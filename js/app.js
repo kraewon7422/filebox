@@ -40,10 +40,13 @@ async function addFiles(list, { from = null, note = null, select = true } = {}) 
 function annotate(items) {
   for (const it of items) {
     it.annotating = ANNOTATORS.length > 0;
+    const seen = () => [it.flags, it.meta, it.det, it.note, it.name];
+    const before = seen();
     Promise.allSettled(ANNOTATORS.map(fn => fn(it, { items: () => state.items }))).then(rs => {
       for (const r of rs) if (r.status === 'rejected') console.warn('annotate', it.name, r.reason);
       it.annotating = false;
-      if (state.items.includes(it)) renderSoon();
+      // v9.3: redraw only when a check changed what the row shows (600 unpacked text files used to cost 600 redraws)
+      if (state.items.includes(it) && seen().some((v, k) => v !== before[k])) renderSoon();
     });
   }
 }

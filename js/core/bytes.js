@@ -4,7 +4,22 @@
 export async function readAt(blob, off, len) {
   const end = Math.min(blob.size, off + len);
   if (off >= end) return new Uint8Array(0);
+  if (blob instanceof MemBlob) return blob.bytes.slice(off, end); // a copy, as from a real Blob
   return new Uint8Array(await blob.slice(off, end).arrayBuffer());
+}
+
+/**
+ * Bytes already in memory that readers treat like a Blob (size, slice, arrayBuffer). v9.3: a tar decoded from
+ * .tar.xz/.tar.gz stays here instead of going into the browser's blob store and back out one header at a time.
+ */
+export class MemBlob {
+  constructor(bytes, type = '') { this.bytes = bytes; this.size = bytes.length; this.type = type; }
+  slice(a = 0, b = this.size) {
+    const n = this.size, c = v => Math.max(0, Math.min(n, v < 0 ? n + v : v));
+    const s = c(a), e = Math.max(s, c(b));
+    return new MemBlob(this.bytes.subarray(s, e));
+  }
+  async arrayBuffer() { return this.bytes.slice().buffer; }
 }
 
 export async function readAll(blob) {

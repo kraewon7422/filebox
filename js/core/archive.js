@@ -8,9 +8,9 @@
 // Everything else (7z, rar, cab, iso, bz2, xz, zst, lzh, arj, wim…) and zip methods we don't do
 // (AES, bzip2, deflate64, lzma): 7-Zip 24.09 compiled to WASM, injected via setSevenZip().
 import { readZip, extractEntry, needsFallback, PasswordError, ZipError } from './zip.js';
-import { poolAvailable, poolCan, inflateEntries } from '../lib/inflate-pool.js';
+import { poolAvailable, poolCan, inflateEntries, WorkerLost } from '../lib/inflate-pool.js';
 import { readTar, extractTarEntry, isTar } from './tar.js';
-import { readAt, concat, splitName } from './bytes.js';
+import { readAt, concat, splitName, MemBlob } from './bytes.js';
 import { decodeName, safePath } from './names.js';
 import { openEgg } from './egg.js';
 import { openAlz } from './alz.js';
@@ -71,8 +71,11 @@ async function zipArchive(blob, name) {
       const done = new Map();
       // v9.3: plain entries go to a few fflate workers (faster than one browser stream per file, CRC off the page)
       const fast = poolAvailable() && opt.verify !== false && opt.workers !== false ? new Set(easy.filter(poolCan)) : new Set();
-      if (fast.size) await inflateEntries(blob, fast, (e, d) => { done.set(e, d); opt.onEach?.(e); }, (e, code) => { throw zipFailure(e, code); }, opt.signal);
-      await pool(easy.filter(e => !fast.has(e)), e => extractEntry(blob, e, opt).then(d => { done.set(e, d); opt.onEach?.(e); }), e => e.csize);
+      if (fast.size) {
+        try { await inflateEntries(blob, fast, (e, d) => { done.set(e, d); opt.onEach?.(e); }, zipFailure, opt.signal); }
+        catch (err) { if (!(err instanceof WorkerLost)) throw err; } // a worker died: the rest is done below, on the page
+      }
+      await pool(easy.filter(e => !done.has(e)), e => extractEntry(blob, e, opt).then(d => { done.set(e, d); opt.onEach?.(e); }), e => e.csize);
       for (const e of list) if (done.has(e)) out.set(e, done.get(e)); // keep the list's order
       for (const e of hard) opt.onEach?.(e);
       if (hard.length) {
@@ -158,7 +161,7 @@ async function gzArchive(blob, name) {
     if (sevenZip && !/폭탄/.test(e.message)) return sevenArchive(blob, name || 'file.gz');
     throw e;
   }
-  const inner = new Blob([inflated]);
+  const inner = new MemBlob(inflated);
   if (await isTar(inner)) return tarArchive(inner, 'tar.gz');
   const path = origName || stripExt(name, /\.t?gz$/i) || 'file';
   return single('gz', path, inflated, blob.size);
@@ -223,7 +226,7 @@ async function sevenArchive(blob, name, password) {
   if (single1 || /^tar\.(xz|bz2|zst)$/.test(ext)) {
     const files = await sevenExtract(blob, name, password, null);
     if (files.length === 1) {
-      const innerBlob = new Blob([files[0].data]);
+      const innerBlob = new MemBlob(files[0].data);
       if (await isTar(innerBlob)) return tarArchive(innerBlob, `tar.${single1 || ext}`);
       return single(single1 || ext, files[0].path || stripExt(name, /\.[^.]+$/), files[0].data, blob.size);
     }

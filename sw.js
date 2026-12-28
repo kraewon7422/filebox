@@ -2,7 +2,7 @@
 // - App files (APP list): precached at install, then network-first so updates land.
 // - vendor/ engines: cache-first, stored the first time a tool needs them (versioned cache).
 // tests/unit-sw.mjs fails if a js/ file is missing from APP — keep the list complete.
-const VERSION = 'filebox-app-v17';
+const VERSION = 'filebox-app-v18';
 // bump VENDOR whenever `npm run vendor` output changes (engines, fonts, the fontkit patch)
 const VENDOR = 'filebox-vendor-v4';
 const APP = [
@@ -55,13 +55,14 @@ const APP = [
   'js/workers/qpdf.worker.js',
   'js/workers/sevenzip.worker.js',
 ];
-const FONTS = ['vendor/fonts/Pretendard-Regular.woff2', 'vendor/fonts/Pretendard-SemiBold.woff2', 'vendor/fonts/Pretendard-Bold.woff2'];
+// Small vendor files the page needs offline from the start: the interface fonts, and fflate (ZIP workers, v9.3).
+const PRECACHE = ['vendor/fonts/Pretendard-Regular.woff2', 'vendor/fonts/Pretendard-SemiBold.woff2', 'vendor/fonts/Pretendard-Bold.woff2', 'vendor/fflate/fflate.js'];
 // Big engines (7-Zip, Pyodide, PDF fonts …) are cached the first time a tool uses them.
 
 self.addEventListener('install', e => {
   e.waitUntil(Promise.all([
     caches.open(VERSION).then(c => c.addAll(APP)),
-    caches.open(VENDOR).then(c => c.addAll(FONTS)),
+    caches.open(VENDOR).then(c => c.addAll(PRECACHE)),
   ]).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {

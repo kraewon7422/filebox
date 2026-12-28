@@ -4,7 +4,7 @@
 // `needsFallback` so the caller can hand the archive to libarchive.
 import { readAt, u16, u32, u64, crc32, CRC_TABLE, concat } from './bytes.js';
 import { decodeName } from './names.js';
-import { poolAvailable, deflateFiles } from '../lib/inflate-pool.js';
+import { poolAvailable, deflateFiles, WorkerLost } from '../lib/inflate-pool.js';
 
 
 export class ZipError extends Error {}
@@ -216,8 +216,11 @@ export async function writeZip(files) {
   const bodies = new Array(files.length), crcs = new Array(files.length);
   // in the browser: CRC + deflate of files up to 64 MB in a few workers (each gets a copy, so big files stay here)
   const toPool = poolAvailable() && files.length > 1 ? files.map((f, i) => i).filter(i => files[i].data.length <= 64 * 2 ** 20) : [];
-  if (toPool.length) (await deflateFiles(toPool.map(i => files[i]))).forEach((o, k) => { bodies[toPool[k]] = o.body; crcs[toPool[k]] = o.crc; });
-  const rest = toPool.length ? files.map((f, i) => i).filter(i => crcs[i] === undefined) : files.map((f, i) => i);
+  if (toPool.length) {
+    try { (await deflateFiles(toPool.map(i => files[i]))).forEach((o, k) => { bodies[toPool[k]] = o.body; crcs[toPool[k]] = o.crc; }); }
+    catch (err) { if (!(err instanceof WorkerLost)) throw err; bodies.fill(undefined); crcs.fill(undefined); } // a worker died: all on the page
+  }
+  const rest = files.map((f, i) => i).filter(i => crcs[i] === undefined);
   let next = 0;
   const lane = async () => {
     while (next < rest.length) {

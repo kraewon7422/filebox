@@ -37,22 +37,28 @@ defineOp({
     const I = await lib();
     // the browser decodes and encodes on its own threads: keep a few pictures in flight (order and names unchanged)
     const done = new Array(items.length);
-    let next = 0, finished = 0;
+    let next = 0, finished = 0, failure = null;
     const lanes = Math.max(1, Math.min(4, items.length, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+    // the first error or 멈추기 stops every lane; all lanes settle before it is thrown (no progress after the end)
     const lane = async () => {
-      while (next < items.length) {
+      while (next < items.length && !failure) {
         const i = next++, it = items[i];
-        checkCancel(ctx.signal);
-        const ext = p.format === 'keep' ? (MIME[it.det.ext] ? it.det.ext : 'jpg') : p.format;
-        const c = I.resizeCanvas(await I.decodeImage(it.blob, it.det.ext), p.maxSide);
-        const bytes = await I.encodeCanvas(c, ext, p.quality / 100);
-        done[i] = { ext, bytes, w: c.width, h: c.height };
-        c.width = c.height = 0; // free the pixels now, not at the end of the batch
+        try {
+          checkCancel(ctx.signal);
+          const ext = p.format === 'keep' ? (MIME[it.det.ext] ? it.det.ext : 'jpg') : p.format;
+          const c = I.resizeCanvas(await I.decodeImage(it.blob, it.det.ext), p.maxSide);
+          checkCancel(ctx.signal);
+          const bytes = await I.encodeCanvas(c, ext, p.quality / 100);
+          done[i] = { ext, bytes, w: c.width, h: c.height };
+          c.width = c.height = 0; // free the pixels now, not at the end of the batch
+        } catch (e) { failure ||= e; return; }
+        if (failure) return;
         finished++;
         ctx.progress(finished / items.length, `${it.name} (${finished}/${items.length})`);
       }
     };
     await Promise.all(Array.from({ length: lanes }, lane));
+    if (failure) throw failure;
     checkCancel(ctx.signal);
     const out = [];
     const used = new Set();

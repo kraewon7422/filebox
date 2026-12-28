@@ -997,4 +997,9 @@ export default {
   "무늬·그러데이션 {0}곳은 한 색으로": "{0} patterns or gradients drawn as one colour",
   "이 문서는 쪽 모양 엔진이 열지 못했어요": "The layout engine could not open this document",
   "쪽 모양 엔진이 쪽을 그리다 멈췄어요": "The layout engine stopped while drawing a page",
+  "압축 작업자를 시작하지 못했어요.": "Could not start the compression worker.",
+  "압축 작업자와 주고받기에 실패했어요.": "Could not exchange data with the compression worker.",
+  "압축 작업자가 멈췄어요.": "The compression worker stopped.",
+  "압축 작업자를 멈췄어요.": "Stopped the compression workers.",
+  "개인정보 {0}건+": "{0}+ personal details",
 };

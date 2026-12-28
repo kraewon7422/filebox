@@ -166,6 +166,55 @@ export default async function ({ browser, test, eq, ok }) {
       ok(/big\.txt/.test(r.bad[1]), r.bad[1]);
       ok(/big\.txt/.test(r.liar) && /(손상|CRC)/.test(r.liar), r.liar);
     });
+    if (tag === 'desk') await test(`${tag}: v9.3 review: a lost worker falls back, a failing call does not hang another, over-long streams and 멈추기`, async () => {
+      const r = await page.evaluate(async () => {
+        const Z = await import('./js/core/zip.js'), A = await import('./js/core/archive.js'), P = await import('./js/lib/inflate-pool.js'), B = await import('./js/core/bytes.js');
+        const txt = n => new TextEncoder().encode('가나다 abc 123\n'.repeat(n));
+        const files = Array.from({ length: 200 }, (_, i) => ({ path: `f${i}.txt`, data: txt(3000 + i * 50) }));
+        const bytes = await Z.writeZip(files);
+        const open = b => A.openArchive(new Blob([b]), { ext: 'zip' }, { name: 'a.zip' });
+        const same = m => files.every((f, i) => { const e = [...m.keys()].find(e => e.path === f.path), d = m.get(e); return d.length === f.data.length && d.every((v, k) => v === f.data[k]); });
+        const errOf = p => p.then(() => 'no error', e => e.message || String(e));
+        const out = {};
+        // 1. every worker dies while it works: the rest is done on the page, same bytes
+        let a = await open(bytes);
+        const run1 = a.extractMany(a.entries.filter(e => !e.isDir));
+        setTimeout(() => P.stopPool(), 0);
+        out.lost = same(await run1);
+        // 2. a damaged archive and a good one at the same time: only the damaged one fails
+        const bad = bytes.slice();
+        const e0 = a.entries[100], ds = e0.offset + 30 + (bad[e0.offset + 26] | bad[e0.offset + 27] << 8) + (bad[e0.offset + 28] | bad[e0.offset + 29] << 8);
+        bad[ds + 5] ^= 0xff;
+        const [good, badA] = await Promise.all([open(bytes), open(bad)]);
+        const [g, b] = await Promise.all([good.extractMany(good.entries), errOf(badA.extractMany(badA.entries))]);
+        out.parallel = [same(g), b];
+        // 3. a header that says one byte less, with the CRC of that shorter file: both paths refuse it
+        const liar = bytes.slice(), dv = new DataView(liar.buffer);
+        const f7 = files[7].data, short = f7.subarray(0, f7.length - 1);
+        let cd = 0; for (let i = liar.length - 22; i >= 0; i--) if (dv.getUint32(i, true) === 0x06054b50) { cd = dv.getUint32(i + 16, true); break; }
+        for (let p = cd; dv.getUint32(p, true) === 0x02014b50;) {
+          const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+          if (new TextDecoder().decode(liar.subarray(p + 46, p + 46 + nl)) === 'f7.txt') { dv.setUint32(p + 24, short.length, true); dv.setUint32(p + 16, B.crc32(short), true); }
+          p += 46 + nl + el + cl;
+        }
+        const la = await open(liar);
+        out.longer = [await errOf(la.extractMany(la.entries)), await errOf(la.extractMany(la.entries, { workers: false }))];
+        // 4. 멈추기 during the run
+        a = await open(bytes);
+        const ctrl = new AbortController(); ctrl.abort();
+        out.abort = await errOf(a.extractMany(a.entries, { signal: ctrl.signal }));
+        // 5. after all that the pool still works
+        a = await open(bytes);
+        out.after = same(await a.extractMany(a.entries));
+        return out;
+      });
+      eq(r.lost, true, 'lost worker → page fallback, same bytes');
+      eq(r.parallel[0], true, 'the good archive finished');
+      ok(/f100\.txt/.test(r.parallel[1]), r.parallel[1]);
+      ok(r.longer.every(m => /f7\.txt/.test(m)), JSON.stringify(r.longer));
+      ok(/멈췄/.test(r.abort), r.abort);
+      eq(r.after, true);
+    });
     await test(`${tag}: no console errors`, async () => eq(page.errors, []));
     await page.close();
   }

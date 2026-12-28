@@ -89,6 +89,24 @@ export default async function ({ browser, test, eq, ok }) {
       eq(await page.evaluate(() => window.filebox.state.items.at(-1).name), 'doc-photo_스캔.pdf');
       eq(page.errors, []);
     });
+    if (tag === 'desk') await test(`${tag}: v9.3 batch conversion: one broken picture stops every lane, nothing reports progress afterwards`, async () => {
+      const r = await page.evaluate(async () => {
+        const { OPS } = await import('./js/ops/registry.js');
+        const op = OPS.find(o => o.id === 'img-convert');
+        const good = await new Promise(res => { const c = document.createElement('canvas'); c.width = c.height = 600; c.getContext('2d').fillRect(0, 0, 300, 300); c.toBlob(res, 'image/png'); });
+        const items = Array.from({ length: 12 }, (_, i) => ({ name: `p${i}.png`, blob: i === 3 ? new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])]) : good, det: { ext: 'png' } }));
+        let calls = 0, after = 0, ended = false;
+        const ctx = { signal: new AbortController().signal, progress: () => { calls++; if (ended) after++; }, log: () => {} };
+        let msg = '';
+        try { await op.run(items, { format: 'jpg', maxSide: 0, quality: 80, rename: '{name}' }, ctx); } catch (e) { msg = e.message; }
+        ended = true;
+        await new Promise(r => setTimeout(r, 600));
+        return { msg, calls, after };
+      });
+      ok(/열지 못했/.test(r.msg), r.msg);
+      eq(r.after, 0, 'no progress after the error');
+      ok(r.calls < 12, `stopped early (${r.calls} done)`);
+    });
     await page.close();
   }
 }
