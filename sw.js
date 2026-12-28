@@ -2,7 +2,7 @@
 // - App files (APP list): precached at install, then network-first so updates land.
 // - vendor/ engines: cache-first, stored the first time a tool needs them (versioned cache).
 // tests/unit-sw.mjs fails if a js/ file is missing from APP — keep the list complete.
-const VERSION = 'filebox-app-v4';
+const VERSION = 'filebox-app-v5';
 // bump VENDOR whenever `npm run vendor` output changes (engines, fonts, the fontkit patch)
 const VENDOR = 'filebox-vendor-v2';
 const APP = [
@@ -17,10 +17,14 @@ const APP = [
   'js/core/cfb.js',
   'js/core/detect.js',
   'js/core/egg.js',
+  'js/core/imgmeta.js',
   'js/core/lea.js',
   'js/core/lzma.js',
   'js/core/names.js',
+  'js/core/pdfops.js',
+  'js/core/qpdf-run.js',
   'js/core/risk.js',
+  'js/core/scan.js',
   'js/core/sevenzip-engine.js',
   'js/core/tar.js',
   'js/core/textpdf.js',
@@ -28,17 +32,23 @@ const APP = [
   'js/core/zip.js',
   'js/lib/alzip-client.js',
   'js/lib/hwp-client.js',
+  'js/lib/images.js',
+  'js/lib/pdfjs.js',
+  'js/lib/qpdf-client.js',
   'js/lib/sevenzip-client.js',
   'js/lib/worker-rpc.js',
   'js/ops/archive.js',
   'js/ops/basic.js',
   'js/ops/docs.js',
+  'js/ops/images.js',
   'js/ops/index.js',
+  'js/ops/pdf.js',
   'js/ops/registry.js',
   'js/py/hwp_fast.py',
   'js/ui.js',
   'js/workers/alzip.worker.js',
   'js/workers/hwp.worker.js',
+  'js/workers/qpdf.worker.js',
   'js/workers/sevenzip.worker.js',
 ];
 const FONTS = ['vendor/fonts/Pretendard-Regular.woff2', 'vendor/fonts/Pretendard-SemiBold.woff2', 'vendor/fonts/Pretendard-Bold.woff2'];

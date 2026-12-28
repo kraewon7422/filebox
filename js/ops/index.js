@@ -2,3 +2,5 @@
 import './basic.js';
 import './archive.js';
 import './docs.js';
+import './pdf.js';
+import './images.js';

@@ -108,6 +108,12 @@ export function makeTester() {
     },
     eq(a, b, msg = '') { const A = JSON.stringify(a), B = JSON.stringify(b); if (A !== B) throw new Error(`${msg} expected ${B}, got ${A}`); },
     ok(v, msg = 'expected truthy') { if (!v) throw new Error(msg); },
+    async throws(fn, re) {
+      let err = null;
+      try { await fn(); } catch (e) { err = e; }
+      if (!err) throw new Error(`expected an error matching ${re}`);
+      if (re && !re.test(err.message)) throw new Error(`wrong error: ${err.message}`);
+    },
     report() { console.log('\n' + failures.join('\n')); console.log(`\n${pass}/${pass + fail} passed`); return fail; },
   };
 }

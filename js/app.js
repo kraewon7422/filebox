@@ -309,5 +309,6 @@ window.filebox = {
     const items = ids ? state.items.filter(it => ids.includes(it.id)) : selected();
     return runOp(op, items, { ...defaults(op), ...params }, { quiet: true });
   },
+  openView: (id, ids) => runView(OPS.find(o => o.id === id), state.items.filter(it => ids.includes(it.id))),
   ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, renderPreview,
 };

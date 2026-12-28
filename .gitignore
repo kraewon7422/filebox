@@ -5,3 +5,4 @@ PLAN.md
 .private/
 tests/out/
 samples/generated/
+samples/.cache/

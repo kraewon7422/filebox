@@ -220,12 +220,13 @@ const showBidi = s => s.replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, c =
 
 /* ───────── the archive browser sheet ───────── */
 async function browse(it, ctx) {
-  const { body, close } = ctx.sheet(`${it.name} — 압축 안 보기`);
+  const { body, close, alive } = ctx.sheet(`${it.name} — 압축 안 보기`);
   wireCancel(ctx);
   body.append(h('p.hint', '목록을 읽는 중…'));
   let a;
   try { a = await openItem(it, ctx); }
-  catch (e) { body.replaceChildren(h('p.flag.danger', e.message)); return; }
+  catch (e) { if (alive()) body.replaceChildren(h('p.flag.danger', e.message)); return; }
+  if (!alive()) return; // closed (or another tool opened) while reading
   const r = riskOf(a);
   const files = a.entries.filter(e => !e.isDir && !e.isLink);
   let peekSeq = 0;

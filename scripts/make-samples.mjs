@@ -167,6 +167,21 @@ for (const [file, as] of [['test_read_format_rar.rar.uu', 'sample-rar4.rar'], ['
   } catch (e) { console.warn(`rar sample ${file} skipped:`, e.message); }
 }
 
+// ── A real HEIC photo (libheif's example image), cached outside git: only used locally in tests ──
+{
+  const heicCache = join(root, 'samples', '.cache');
+  mkdirSync(heicCache, { recursive: true });
+  const cached = join(heicCache, 'example.heic');
+  try {
+    if (!existsSync(cached)) {
+      const res = await fetch('https://raw.githubusercontent.com/strukturag/libheif/master/examples/example.heic');
+      if (!res.ok) throw new Error(res.status);
+      writeFileSync(cached, new Uint8Array(await res.arrayBuffer()));
+    }
+    put('photo.heic', new Uint8Array(readFileSync(cached)));
+  } catch (e) { console.warn('heic sample skipped:', e.message); }
+}
+
 // ── PDF via pdf-lib ──
 {
   const { PDFDocument, StandardFonts } = await import('../node_modules/pdf-lib/dist/pdf-lib.esm.js');

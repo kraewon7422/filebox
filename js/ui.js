@@ -60,14 +60,24 @@ function wireSheet(d) {
   if (sheetWired) return;
   sheetWired = true;
   d.addEventListener('close', () => {
+    runGone();
     // stop media, free memory
     document.getElementById('sheetBody').replaceChildren();
     while (sheetUrls.length) URL.revokeObjectURL(sheetUrls.pop());
   });
 }
 
-/** Open the big sheet dialog; returns {body, close, dialog}. */
+/**
+ * Open the big sheet dialog; returns {body, close, dialog, alive}.
+ * Views await slow work (decoding, pdf.js): after each await they must check alive() — false once the
+ * sheet was closed or reopened by another tool — and stop instead of writing into someone else's sheet.
+ */
+let sheetGen = 0;
+let goneFns = [];
+const runGone = () => { const f = goneFns; goneFns = []; for (const fn of f) { try { fn(); } catch (e) { console.warn(e); } } };
 export function openSheet(title) {
+  runGone(); // the previous view (if any) is being replaced
+  const gen = ++sheetGen;
   const d = document.getElementById('sheet');
   wireSheet(d);
   document.getElementById('sheetTitle').textContent = title;
@@ -75,8 +85,11 @@ export function openSheet(title) {
   body.replaceChildren();
   body.scrollTop = 0;
   if (!d.open) d.showModal();
-  const close = () => d.open && d.close();
-  return { body, close, dialog: d };
+  const alive = () => gen === sheetGen && d.open;
+  const close = () => { if (alive()) d.close(); };
+  /** run fn once when this sheet goes away (closed, or replaced by another tool's sheet) */
+  const onGone = fn => { if (alive()) goneFns.push(fn); else fn(); };
+  return { body, close, dialog: d, alive, onGone };
 }
 
 /** Ask for a value (password etc). Resolves to the string or null. */

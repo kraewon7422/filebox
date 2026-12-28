@@ -68,8 +68,9 @@ export default async function ({ browser, test, eq, ok }) {
       await waitAnnotated(page);
       const id = await idOf(page, 'bzip2_big.egg');
       const res = page.evaluate(id => window.filebox.runOp('unpack', [id]).then(() => 'done', e => e.message), id);
-      await new Promise(r => setTimeout(r, 150));
-      await page.click('#cancelBtn');
+      // press 멈추기 as soon as the job runs (a fixed delay raced with fast machines)
+      await page.waitForFunction(() => !document.getElementById('progress').hidden, { timeout: 10000 });
+      await page.evaluate(() => document.getElementById('cancelBtn').click());
       eq(await res, '멈췄어요.');
       eq(await unpack(page, id), ['huge.txt:8100000']);
     });

@@ -26,4 +26,84 @@ try:
     img.save(out / "img.avif", "AVIF")
 except Exception as e:  # older Pillow builds lack AVIF
     print("avif skipped:", e)
+# PNG with a text chunk + EXIF-in-PNG (metadata strip tests)
+from PIL import PngImagePlugin
+meta = PngImagePlugin.PngInfo()
+meta.add_text("Author", "secret-author")
+img.save(out / "img-meta.png", "PNG", pnginfo=meta, exif=exif.tobytes())
+img.save(out / "img-gps.webp", "WEBP", exif=exif.tobytes())
+
+# A big noisy "photo" (compress-to-size tests): noise doesn't compress, so size really depends on quality
+import random
+random.seed(7)
+big = Image.effect_noise((1600, 1200), 60).convert("RGB")
+grad = Image.linear_gradient("L").resize((1600, 1200)).convert("RGB")
+big = Image.blend(big, grad, 0.5)
+big.save(out / "photo-big.jpg", "JPEG", quality=95)
+
+# A phone photo of a paper page: tilted white sheet with "text" lines on a dark, unevenly lit desk
+W, H = 1200, 1600
+desk = Image.linear_gradient("L").resize((W, H)).point(lambda v: 40 + v // 4).convert("RGB")
+paper = Image.new("RGB", (850, 1100), (236, 232, 222))
+pd = ImageDraw.Draw(paper)
+for i in range(18):
+    y = 90 + i * 52
+    pd.rectangle((80, y, 80 + 620 - (i % 4) * 90, y + 16), fill=(35, 35, 40))
+pd.rectangle((80, 40, 500, 70), fill=(150, 30, 30))
+# perspective: map paper corners onto a tilted quad (TL, TR, BR, BL)
+quad = [(230, 180), (1010, 260), (1080, 1420), (140, 1330)]
+def coeffs(src, dst):
+    import numpy as np
+    A, b = [], []
+    for (x, y), (u, v) in zip(dst, src):
+        A.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.append(u)
+        A.append([0, 0, 0, x, y, 1, -v * x, -v * y]); b.append(v)
+    return np.linalg.solve(np.array(A, float), np.array(b, float)).tolist()
+try:
+    c = coeffs([(0, 0), (850, 0), (850, 1100), (0, 1100)], quad)
+    warped = paper.transform((W, H), Image.PERSPECTIVE, c, Image.BICUBIC)
+    mask = Image.new("L", (850, 1100), 255).transform((W, H), Image.PERSPECTIVE, c, Image.BICUBIC)
+    desk.paste(warped, (0, 0), mask)
+    shade = Image.linear_gradient("L").rotate(90).resize((W, H)).point(lambda v: 255 - v // 5)
+    desk = Image.composite(desk, Image.new("RGB", (W, H), (0, 0, 0)), shade)
+    desk.save(out / "doc-photo.jpg", "JPEG", quality=88)
+    (out / "doc-photo.quad.txt").write_text(" ".join(f"{x},{y}" for x, y in quad))
+    # raw RGBA of the same photo (decoded by Pillow) so Node tests need no image decoder
+    (out / "doc-photo.rgba").write_bytes(Image.open(out / "doc-photo.jpg").convert("RGBA").tobytes())
+except ImportError as e:
+    print("doc-photo skipped (numpy):", e)
 print("images ok")
+
+# ── v4: a document full of FAKE personal data (for OCR + redaction tests) ──
+from PIL import ImageFont
+root = Path(__file__).resolve().parent.parent
+font = ImageFont.truetype(str(root / "vendor" / "fonts" / "Pretendard-Regular.ttf"), 40)
+
+def rrn_fake(front, back6):
+    """A made-up resident number with a valid check digit (not a real person)."""
+    digits = [int(c) for c in front + back6]
+    s = sum(d * w for d, w in zip(digits, [2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5]))
+    return f"{front}-{back6}{(11 - s % 11) % 10}"
+
+PII_LINES = [
+    "개인정보 시험 문서 (모두 지어낸 정보)",
+    "이름: 홍길동",
+    "주민등록번호: " + rrn_fake("900101", "123456"),
+    "휴대폰: 010-1234-5678",
+    "이메일: hong.gildong@example.com",
+    "주소: 경기도 가상시 행복구 꿈나무로 12-3",
+    "카드: 1234-5678-9012-3456",
+    "이 줄은 지우면 안 되는 평범한 문장입니다.",
+]
+doc = Image.new("RGB", (1500, 80 + 90 * len(PII_LINES)), (255, 255, 255))
+dd = ImageDraw.Draw(doc)
+for i, line in enumerate(PII_LINES):
+    dd.text((70, 50 + 90 * i), line, font=font, fill=(15, 15, 15))
+doc.save(out / "pii-doc.png", "PNG")
+(out / "pii-doc.txt").write_text("\n".join(PII_LINES), encoding="utf-8")
+
+# a phone photo stored sideways: pixels 300x200, EXIF Orientation 6 → shown upright as 200x300
+rot = Image.new("RGB", (300, 200), (30, 110, 200))
+ImageDraw.Draw(rot).rectangle((0, 0, 60, 200), fill=(220, 40, 30))  # red strip on the stored left = shown top
+ex6 = Image.Exif(); ex6[0x0112] = 6; ex6[0x010F] = "RotCam"
+rot.save(out / "img-rot6.jpg", "JPEG", exif=ex6.tobytes(), quality=92)
