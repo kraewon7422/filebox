@@ -159,6 +159,67 @@ export default async function ({ browser, test, eq, ok, throws }) {
     await page.close();
   });
 
+  await test('v9.1: text + photo PDF shrinks by re-encoding only the photo; text and page look stay', async () => {
+    const { StandardFonts } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const img = await doc.embedJpg(readFileSync(join(S, 'photo-big.jpg')));
+    for (let i = 0; i < 3; i++) {
+      const p = doc.addPage([595, 842]);
+      p.drawText(`Report page ${i + 1}: keep every word`, { x: 60, y: 780, size: 16, font });
+      p.drawImage(img, { x: 60, y: 300, width: 250, height: 250 * img.height / img.width });
+    }
+    writeFileSync(join(OUT, 'text-photo.pdf'), await doc.save());
+    const page = await openApp(browser);
+    await upload(page, [join(OUT, 'text-photo.pdf')]);
+    const src = readFileSync(join(OUT, 'text-photo.pdf'));
+    const target = Math.round(src.length * 0.3);
+    const [c] = await run(page, 'pdf-compress', [await idOf(page, 'text-photo.pdf')], { targetMB: target / 1048576 });
+    ok(c.size <= target, `${c.size} <= ${target}`);
+    ok(/글자 그대로/.test(c.note) && !/선택 안 됨/.test(c.note), c.note);
+    eq((await pdfPages(c.b64)).map(p => p.text), [1, 2, 3].map(i => `Report page ${i}: keep every word`));
+    // the photo is still the same picture: compare a middle crop at the original scale
+    const same = await page.evaluate(async (a64, b64) => {
+      const J = await import('/js/lib/pdfjs.js');
+      const draw = async b => { const d = await J.openPdf(Uint8Array.from(atob(b), ch => ch.charCodeAt(0))); const { canvas } = await J.renderPage(d, 1, { scale: 1 }); return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; };
+      const A = await draw(a64), B = await draw(b64);
+      let d = 0; for (let i = 0; i < A.length; i += 4) d += Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]);
+      return d / (A.length / 4 * 3);
+    }, src.toString('base64'), c.b64);
+    ok(same < 3, `mean pixel difference ${same.toFixed(2)} (0-255)`);
+    eq(page.errors, []);
+    await page.close();
+  });
+
+  await test('v9.1 review: a phone photo with EXIF rotation keeps its stored size and is not turned', async () => {
+    const doc = await PDFDocument.create();
+    const img = await doc.embedJpg(readFileSync(join(S, 'photo-rot6.jpg'))); // pdf-lib uses the stored size: 1600×1200
+    doc.addPage([595, 842]).drawImage(img, { x: 50, y: 400, width: 200, height: 150 });
+    writeFileSync(join(OUT, 'rot-photo.pdf'), await doc.save());
+    const page = await openApp(browser);
+    await upload(page, [join(OUT, 'rot-photo.pdf')]);
+    const [c] = await run(page, 'pdf-compress', [await idOf(page, 'rot-photo.pdf')], { targetMB: 0.2 });
+    const out = await PDFDocument.load(buf(c.b64));
+    const { PDFRawStream, PDFName } = await import('pdf-lib');
+    const dims = [];
+    for (const [, o] of out.context.enumerateIndirectObjects()) if (o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype')) === PDFName.of('Image')) dims.push([o.dict.get(PDFName.of('Width')).asNumber(), o.dict.get(PDFName.of('Height')).asNumber()]);
+    eq(dims.length, 1);
+    ok(dims[0][0] < 1600 && dims[0][0] > dims[0][1] && Math.abs(dims[0][0] / dims[0][1] - 4 / 3) < 0.01, `shrunk, still landscape 4:3: ${dims[0]}`);
+    // the red strip is still on the left of the stored picture (not turned to the top)
+    const px = await page.evaluate(async b64 => {
+      const J = await import('/js/lib/pdfjs.js');
+      const d = await J.openPdf(Uint8Array.from(atob(b64), ch => ch.charCodeAt(0)));
+      const { canvas } = await J.renderPage(d, 1, { scale: 1 });
+      const g = canvas.getContext('2d');
+      const at = (x, y) => [...g.getImageData(x, y, 1, 1).data];
+      return { strip: at(60, 842 - 475), right: at(230, 842 - 475) };
+    }, c.b64);
+    ok(px.strip[0] > 160 && px.strip[1] < 110, `left strip red: ${px.strip}`);
+    ok(!(px.right[0] > 160 && px.right[1] < 110), `right side not red: ${px.right}`);
+    eq(page.errors, []);
+    await page.close();
+  });
+
   await test('desk: picked stamp picture survives an empty tap and 지우기', async () => {
     const page = await openApp(browser);
     await upload(page, [join(S, 'sample-1p.pdf'), join(S, 'img.png')]);

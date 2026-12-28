@@ -192,28 +192,52 @@ async function organizeView([it], ctx) {
 /* ───────── size ───────── */
 defineOp({
   id: 'pdf-compress', group: 'PDF', icon: 'shrink', title: 'PDF 용량 줄이기',
-  desc: '정한 MB 이하로. 무손실 먼저 시도',
+  desc: '정한 MB 이하로. 글자는 그대로, 사진만 줄임',
   accepts: items => all(items, isPdf),
   suggest: items => items.some(it => it.blob.size > 5e6),
   params: [
     { key: 'targetMB', label: '목표 용량 (MB)', type: 'number', default: 10, min: 0.1, max: 2000, step: 0.1 },
-    { key: 'gray', label: '흑백으로 (더 작아짐)', type: 'checkbox', default: false },
+    { key: 'gray', label: '사진을 흑백으로 (더 작아짐)', type: 'checkbox', default: false, help: '글자와 선의 색은 그대로' },
   ],
   async run(items, p, ctx) {
     const target = Math.round(p.targetMB * 1024 * 1024);
+    const S = await import('../lib/pdfshrink-client.js');
+    const stop = () => S.abortShrink();
+    ctx.signal?.addEventListener('abort', stop);
     const out = [];
-    for (const it of items) {
-      checkCancel(ctx.signal);
-      const b = await bytesOf(it);
-      if (b.length <= target && !p.gray) { ctx.log(`${it.name}: 이미 ${humanSize(b.length)}라 그대로 둠`); out.push(pdfOut(withExt(it.name, 'pdf'), b, '이미 목표보다 작음')); continue; }
-      ctx.progress(null, `${it.name}: 손실 없이 줄여 보는 중…`);
-      if (!p.gray) {
-        const r = await P.resave(b);
-        if (r.length <= target) { out.push(pdfOut(`${stem(it)}_줄임.pdf`, r, `${humanSize(b.length)} → ${humanSize(r.length)} (화질 그대로)`)); continue; }
+    try {
+      for (const it of items) {
+        checkCancel(ctx.signal);
+        const b = await bytesOf(it);
+        if (b.length <= target && !p.gray) { ctx.log(t('{0}: 이미 {1}라 그대로 둠', { 0: it.name, 1: humanSize(b.length) })); out.push(pdfOut(withExt(it.name, 'pdf'), b, t('이미 목표보다 작음'))); continue; }
+        ctx.progress(null, t('{0}: 손실 없이 줄여 보는 중…', { 0: it.name }));
+        if (!p.gray) {
+          const r = await P.resave(b);
+          if (r.length <= target) { out.push(pdfOut(`${stem(it)}_줄임.pdf`, r, t('{0} → {1} (화질 그대로)', { 0: humanSize(b.length), 1: humanSize(r.length) }))); continue; }
+        }
+        // photos only, each to the resolution it is shown at; text and lines stay as they are
+        ctx.progress(null, t('{0}: 사진 줄이는 중…', { 0: it.name }));
+        checkCancel(ctx.signal); // a cancel during the lossless try must not start the worker
+        let r = null;
+        try { r = await S.shrinkPdf(b.slice(), { target, gray: !!p.gray }, { onProgress: n => ctx.progress(null, t('{0}: 사진 줄이는 중 ({1})', { 0: it.name, 1: n })) }); }
+        catch (e) { checkCancel(ctx.signal); ctx.log(t('{0}: 사진만 줄이기 실패 ({1})', { 0: it.name, 1: e.message })); }
+        checkCancel(ctx.signal);
+        if (r && r.bytes.length <= target) {
+          out.push(pdfOut(`${stem(it)}_줄임.pdf`, r.bytes, t('{0} → {1} · 사진 {2}장을 {3}dpi로, 글자 그대로', { 0: humanSize(b.length), 1: humanSize(r.bytes.length), 2: r.changed, 3: r.dpi })));
+          continue;
+        }
+        if (!r && b.length <= target) { // gray asked, but no photo to turn gray: the file stays as it is
+          ctx.log(t('{0}: 흑백으로 바꿀 사진이 없어서 그대로 둠', { 0: it.name }));
+          out.push(pdfOut(withExt(it.name, 'pdf'), b, t('이미 목표보다 작음')));
+          continue;
+        }
+        // last resort: every page as a picture (text can no longer be selected)
+        ctx.log(r ? t('{0}: 사진만 줄여서는 {1}까지라 쪽 전체를 그림으로 바꿔요.', { 0: it.name, 1: humanSize(r.bytes.length) })
+          : t('{0}: 줄일 수 있는 사진이 없어서 쪽 전체를 그림으로 바꿔요.', { 0: it.name }));
+        const f = await rasterFit(b, target, { gray: p.gray, ctx, name: it.name });
+        out.push(pdfOut(`${stem(it)}_줄임.pdf`, f.bytes, t('{0} → {1} · {2}dpi 그림 PDF (글자 선택 안 됨)', { 0: humanSize(b.length), 1: humanSize(f.bytes.length), 2: f.dpi })));
       }
-      const r = await rasterFit(b, target, { gray: p.gray, ctx, name: it.name });
-      out.push(pdfOut(`${stem(it)}_줄임.pdf`, r.bytes, `${humanSize(b.length)} → ${humanSize(r.bytes.length)} · ${r.dpi}dpi 그림 PDF (글자 선택 안 됨)`));
-    }
+    } finally { ctx.signal?.removeEventListener('abort', stop); }
     return out;
   },
 });

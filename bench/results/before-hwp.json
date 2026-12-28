@@ -1,0 +1,42 @@
+{
+ "at": "2026-12-28T16:27:17.495Z",
+ "public": {
+  "plain.hwp": {
+   "tag": "plain.hwp",
+   "isPriv": false,
+   "filebox": 2.198,
+   "hangul": 8.627268700001878,
+   "pagesRef": 1,
+   "pagesFb": 1,
+   "ssim": 0.9614467711082254,
+   "ssimMin": 0.9614467711082254,
+   "textRatio": 1
+  },
+  "plain.hwpx": {
+   "tag": "plain.hwpx",
+   "isPriv": false,
+   "filebox": 0.08789999999850988,
+   "hangul": 4.711893300001975,
+   "pagesRef": 1,
+   "pagesFb": 1,
+   "ssim": 0.9614467711082254,
+   "ssimMin": 0.9614467711082254,
+   "textRatio": 1
+  },
+  "dist.hwp": {
+   "tag": "dist.hwp",
+   "isPriv": false,
+   "error": "hangul: metrics.py hwp-ref: \r\n  File \"C:\\dev\\projects\\filebox\\bench\\metrics.py\", line 96"
+  }
+ },
+ "private": {
+  "docs": 25,
+  "ok": 23,
+  "failed": 2,
+  "meanSsim": 0.6139,
+  "pagesMatch": 0,
+  "meanTextRatio": 1.0331,
+  "fileboxSecondsMean": 0.629,
+  "hangulSecondsMean": 12.5469
+ }
+}

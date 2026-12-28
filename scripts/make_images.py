@@ -107,3 +107,9 @@ rot = Image.new("RGB", (300, 200), (30, 110, 200))
 ImageDraw.Draw(rot).rectangle((0, 0, 60, 200), fill=(220, 40, 30))  # red strip on the stored left = shown top
 ex6 = Image.Exif(); ex6[0x0112] = 6; ex6[0x010F] = "RotCam"
 rot.save(out / "img-rot6.jpg", "JPEG", exif=ex6.tobytes(), quality=92)
+# the same, big and noisy (a real phone photo): 1600x1200 stored, shown 1200x1600 (v9.1 PDF shrink test)
+import random as _r
+_g = _r.Random(6)
+big = Image.effect_noise((1600, 1200), 40).convert("RGB")
+ImageDraw.Draw(big).rectangle((0, 0, 320, 1200), fill=(220, 40, 30))
+big.save(out / "photo-rot6.jpg", "JPEG", exif=ex6.tobytes(), quality=90)

@@ -8,3 +8,5 @@ samples/generated/
 samples/.cache/
 __pycache__/
 *.pyc
+bench/corpus/
+bench/out/

@@ -14,15 +14,20 @@ const state = { items: [], sel: new Set(), nextId: 1, running: null, activeOp: n
 
 /* ───────────── items ───────────── */
 async function addFiles(list, { from = null, note = null, select = true } = {}) {
-  const added = [];
-  for (const f of list) {
+  const added = [...list].map(f => {
     const blob = f.blob || f;
     const name = f.name || f.path || blob.name || '이름없음';
-    const it = { id: state.nextId++, name, blob, det: null, from, note: f.note || note };
-    try { it.det = await detect(blob, name); } catch (e) { it.det = { ext: '', kind: 'unknown', label: '판별 실패', mime: '' }; }
-    state.items.push(it);
-    added.push(it);
-  }
+    return { id: state.nextId++, name, blob, det: null, from, note: f.note || note };
+  });
+  // detection reads a few bytes of each file: overlap 8 of them (the order of the list is kept)
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(8, added.length) }, async () => {
+    while (next < added.length) {
+      const it = added[next++];
+      try { it.det = await detect(it.blob, it.name); } catch (e) { it.det = { ext: '', kind: 'unknown', label: '판별 실패', mime: '' }; }
+    }
+  }));
+  state.items.push(...added);
   if (select && added.length) { state.sel = new Set(added.map(x => x.id)); }
   render();
   annotate(added);
@@ -36,7 +41,7 @@ function annotate(items) {
     Promise.allSettled(ANNOTATORS.map(fn => fn(it, { items: () => state.items }))).then(rs => {
       for (const r of rs) if (r.status === 'rejected') console.warn('annotate', it.name, r.reason);
       it.annotating = false;
-      if (state.items.includes(it)) render();
+      if (state.items.includes(it)) renderSoon();
     });
   }
 }
@@ -50,7 +55,15 @@ function removeItems(ids) {
 const selected = () => state.items.filter(it => state.sel.has(it.id));
 
 /* ───────────── render ───────────── */
+// Background checks finish one by one; redrawing the whole list for each made adding N files cost N² rows.
+// They ask for one redraw per frame instead.
+let soon = 0;
+function renderSoon() {
+  if (soon) return;
+  soon = requestAnimationFrame(() => { soon = 0; render(); });
+}
 function render() {
+  if (soon) { cancelAnimationFrame(soon); soon = 0; }
   const list = $('#items');
   list.replaceChildren(...state.items.map(itemRow));
   $('#empty').hidden = state.items.length > 0;

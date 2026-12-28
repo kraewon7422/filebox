@@ -1,0 +1,29 @@
+{
+ "at": "2026-12-28T16:26:58.331Z",
+ "sourceMB": 66.09,
+ "pages": 12,
+ "fb_8MB": {
+  "seconds": 5.81710000000149,
+  "MB": 2.76,
+  "textKept": 1,
+  "ssim": 0.9954
+ },
+ "fb_3MB": {
+  "seconds": 4.83260000000149,
+  "MB": 2.76,
+  "textKept": 1,
+  "ssim": 0.9954
+ },
+ "pymupdf_150dpi": {
+  "seconds": 6.496674800000619,
+  "MB": 3.79,
+  "textKept": 1,
+  "ssim": 0.9963
+ },
+ "pymupdf_96dpi": {
+  "seconds": 4.497808600004646,
+  "MB": 1.66,
+  "textKept": 1,
+  "ssim": 0.9947
+ }
+}

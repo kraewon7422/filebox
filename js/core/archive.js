@@ -63,12 +63,14 @@ async function zipArchive(blob, name) {
     },
     async extractMany(list, opt = {}) {
       const out = new Map();
-      const hard = [];
-      for (const e of list) {
-        if (e.isDir) continue;
-        if (needsFallback(e)) hard.push(e); else out.set(e, await extractEntry(blob, e, opt));
-        opt.onEach?.(e);
-      }
+      const hard = [], easy = [];
+      for (const e of list) if (!e.isDir) (needsFallback(e) ? hard : easy).push(e);
+      // Several entries at once: the browser inflates each stream natively and they overlap.
+      // At most PAR entries and ~PAR_BYTES of compressed data are in flight.
+      const done = new Map();
+      await pool(easy, e => extractEntry(blob, e, opt).then(d => { done.set(e, d); opt.onEach?.(e); }), e => e.csize);
+      for (const e of list) if (done.has(e)) out.set(e, done.get(e)); // keep the list's order
+      for (const e of hard) opt.onEach?.(e);
       if (hard.length) {
         // 7-Zip lists zip entries in central-directory order: match by index, verify size.
         const sevenEntries = await fallback(opt.password);
@@ -91,6 +93,26 @@ async function zipArchive(blob, name) {
     },
   };
   return a;
+}
+
+const PAR = 8, PAR_BYTES = 256 * 2 ** 20;
+/** Run fn over items, PAR at a time and at most PAR_BYTES (by weight) at once; the first error stops it. */
+async function pool(items, fn, weight = () => 0) {
+  let next = 0, inFlight = 0, failed = null;
+  const waiters = [];
+  const wake = () => { while (waiters.length) waiters.shift()(); };
+  const lane = async () => {
+    while (next < items.length && !failed) {
+      const it = items[next++];
+      const w = weight(it);
+      while (inFlight > 0 && inFlight + w > PAR_BYTES && !failed) await new Promise(r => waiters.push(r));
+      if (failed) break;
+      inFlight += w;
+      try { await fn(it); } catch (e) { failed ||= e; } finally { inFlight -= w; wake(); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PAR, items.length) }, lane));
+  if (failed) throw failed;
 }
 
 async function tarArchive(blob, type = 'tar') {

@@ -59,19 +59,28 @@ export function concat(chunks) {
   return out;
 }
 
-/** CRC-32 (zip/png polynomial). */
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
+/** CRC-32 (zip/png polynomial). Slicing-by-8: eight bytes per step, ~4× the byte-at-a-time loop. */
+const CRC8 = (() => {
+  const t = new Uint32Array(256 * 8);
   for (let n = 0; n < 256; n++) {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
     t[n] = c >>> 0;
   }
+  for (let n = 0; n < 256; n++) for (let k = 1; k < 8; k++) t[k * 256 + n] = (t[(k - 1) * 256 + n] >>> 8) ^ t[t[(k - 1) * 256 + n] & 0xFF];
   return t;
 })();
+const CRC_TABLE = CRC8.subarray(0, 256);
 export function crc32(b, crc = 0) {
   crc = ~crc >>> 0;
-  for (let i = 0; i < b.length; i++) crc = CRC_TABLE[(crc ^ b[i]) & 0xFF] ^ (crc >>> 8);
+  const T = CRC8, n = b.length;
+  let i = 0;
+  for (const end = n - 8; i <= end; i += 8) {
+    const lo = (crc ^ (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24))) >>> 0;
+    crc = T[1792 + (lo & 0xFF)] ^ T[1536 + ((lo >>> 8) & 0xFF)] ^ T[1280 + ((lo >>> 16) & 0xFF)] ^ T[1024 + (lo >>> 24)]
+      ^ T[768 + b[i + 4]] ^ T[512 + b[i + 5]] ^ T[256 + b[i + 6]] ^ T[b[i + 7]];
+  }
+  for (; i < n; i++) crc = T[(crc ^ b[i]) & 0xFF] ^ (crc >>> 8);
   return ~crc >>> 0;
 }
 export { CRC_TABLE };

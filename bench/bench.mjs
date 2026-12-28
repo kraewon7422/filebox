@@ -1,0 +1,255 @@
+// filebox benchmark: the same files through filebox (headless Chrome) and through native tools.
+//
+//   python bench/make_corpus.py                 (once: bench/corpus/)
+//   node bench/bench.mjs [label] [section...]   label = before | after | ...; sections: archive pdf video images ocr hwp
+//   node bench/bench.mjs report                 → bench/REPORT.md from bench/results/*.json
+//
+// Every filebox number is measured inside the page (performance.now around window.filebox.runOp), after the
+// engine for that section has been loaded once, so "cold start" (download + compile) is reported separately.
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, appendFileSync, rmSync, statSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { startServer, launch, openApp, root } from '../tests/lib.mjs';
+
+const C = join(root, 'bench', 'corpus');
+const OUTD = join(root, 'bench', 'out');
+const RES = join(root, 'bench', 'results');
+mkdirSync(OUTD, { recursive: true }); mkdirSync(RES, { recursive: true });
+
+const py = (...args) => {
+  const r = spawnSync('python', [join(root, 'bench', 'metrics.py'), ...args], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  if (r.status !== 0) throw new Error(`metrics.py ${args[0]}: ${r.stderr.slice(-800)}`);
+  return JSON.parse(r.stdout.trim().split('\n').pop());
+};
+const FFMPEG = (() => { const r = spawnSync('python', ['-c', 'import imageio_ffmpeg as i;print(i.get_ffmpeg_exe())'], { encoding: 'utf8' }); return r.stdout.trim(); })();
+const ff = args => {
+  const t = performance.now();
+  const r = spawnSync(FFMPEG, ['-hide_banner', '-nostdin', '-y', ...args], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr.slice(-600)}`);
+  return { seconds: (performance.now() - t) / 1000, log: r.stderr };
+};
+const videoSsim = (ref, test, height) => {
+  const { log } = ff(['-i', test, '-i', ref, '-lavfi', `[1:v]scale=-2:${height}:flags=bicubic[r];[0:v][r]ssim`, '-f', 'null', '-']);
+  return +(/All:([\d.]+)/.exec(log)?.[1] ?? NaN);
+};
+const sz = p => statSync(p).size;
+const MB = b => +(b / 2 ** 20).toFixed(2);
+
+/* ── page helpers ── */
+async function app(browser) {
+  const page = await openApp(browser, { width: 1440, height: 900 });
+  page.setDefaultTimeout(30 * 60 * 1000);
+  await page.exposeFunction('__save', (path, b64, first) => {
+    const buf = Buffer.from(b64, 'base64');
+    if (first) writeFileSync(path, buf); else appendFileSync(path, buf);
+  });
+  return page;
+}
+async function add(page, paths) {
+  const before = await page.evaluate(() => window.filebox.state.items.length);
+  const input = await page.$('#file');
+  for (let i = 0; i < paths.length; i += 100) await input.uploadFile(...paths.slice(i, i + 100));
+  await page.waitForFunction(n => window.filebox.state.items.length >= n, { timeout: 600000 }, before + paths.length);
+  return page.evaluate(names => names.map(n => [...window.filebox.state.items].reverse().find(i => i.name === n).id), paths.map(p => basename(p)));
+}
+/** run an op on item ids; returns { ms, outs: [{name, size}] } and leaves the results on the workbench */
+const run = (page, op, ids, params = {}) => page.evaluate(async (op, ids, params) => {
+  const t = performance.now();
+  const outs = await window.filebox.runOp(op, ids, params);
+  return { ms: performance.now() - t, outs: outs.map(o => ({ name: o.name, size: o.blob.size, id: o.id })) };
+}, op, ids, params);
+/** copy a workbench item to disk */
+async function save(page, id, path) {
+  await page.evaluate(async (id, path) => {
+    const it = window.filebox.state.items.find(i => i.id === id);
+    const STEP = 6 * 2 ** 20;
+    for (let o = 0, first = true; o < it.blob.size || first; o += STEP, first = false) {
+      const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1] || ''); fr.readAsDataURL(it.blob.slice(o, o + STEP)); });
+      await window.__save(path, b64, first);
+    }
+  }, id, path);
+  return path;
+}
+const clear = page => page.evaluate(() => { const ids = window.filebox.state.items.map(i => i.id); window.filebox.remove?.(ids); });
+
+/* ── sections ── */
+const SECTIONS = {
+  async archive(browser) {
+    const page = await app(browser);
+    const r = {};
+    const [zip, txz] = await add(page, [join(C, 'archive.zip'), join(C, 'archive.tar.xz')]);
+    let a = await run(page, 'unpack', [zip]);
+    r.unzip = { filebox: a.ms / 1000, files: a.outs.length, native: py('unzip', join(C, 'archive.zip'), join(OUTD, 'unzip')).seconds };
+    a = await run(page, 'unpack', [txz]);
+    r.untarxz = { filebox: a.ms / 1000, files: a.outs.length, native: py('untar', join(C, 'archive.tar.xz'), join(OUTD, 'untar')).seconds };
+    await page.close();
+    const p2 = await app(browser);
+    const files = readdirSync(join(C, 'pack')).map(f => join(C, 'pack', f));
+    const ids = await add(p2, files);
+    a = await run(p2, 'pack-zip', ids, { name: 'bench.zip' });
+    const n = py('zip', join(C, 'pack'), join(OUTD, 'native.zip'));
+    r.zip = { filebox: a.ms / 1000, fileboxMB: MB(a.outs[0].size), native: n.seconds, nativeMB: MB(n.bytes) };
+    await p2.close();
+    return r;
+  },
+
+  async pdf(browser) {
+    const page = await app(browser);
+    const src = join(C, 'photos.pdf');
+    const info = py('pdf-info', src);
+    const [id] = await add(page, [src]);
+    const r = { sourceMB: MB(info.bytes), pages: info.pages };
+    for (const target of [8, 3]) {
+      const a = await run(page, 'pdf-compress', [id], { targetMB: target, gray: false });
+      const out = await save(page, a.outs[0].id, join(OUTD, `fb-compress-${target}.pdf`));
+      const fi = py('pdf-info', out), fs = py('pdf-ssim', src, out);
+      r[`fb_${target}MB`] = { seconds: a.ms / 1000, MB: MB(fi.bytes), textKept: +(fi.chars / info.chars).toFixed(3), ssim: +fs.mean.toFixed(4) };
+    }
+    for (const dpi of [150, 96]) {
+      const n = py('pdf-compress', src, join(OUTD, `native-${dpi}.pdf`), String(dpi));
+      const ni = py('pdf-info', join(OUTD, `native-${dpi}.pdf`)), ns = py('pdf-ssim', src, join(OUTD, `native-${dpi}.pdf`));
+      r[`pymupdf_${dpi}dpi`] = { seconds: n.seconds, MB: MB(n.bytes), textKept: +(ni.chars / info.chars).toFixed(3), ssim: +ns.mean.toFixed(4) };
+    }
+    await page.close();
+    return r;
+  },
+
+  async video(browser) {
+    const page = await app(browser);
+    const src = join(C, 'video-1080p.mp4');
+    const [id] = await add(page, [src]);
+    const cold = await page.evaluate(async id => { // engine download + compile, then read the streams
+      const t = performance.now();
+      const F = await import('/js/lib/ffmpeg.js');
+      const it = window.filebox.state.items.find(i => i.id === id);
+      await F.probe('in.mp4', new Uint8Array(await it.blob.arrayBuffer()));
+      return performance.now() - t;
+    }, id);
+    const r = { coldStart: cold / 1000, durationS: 30 };
+    let a = await run(page, 'video-convert', [id], { format: 'mp4', height: '720', quality: 'normal', mute: false });
+    let out = await save(page, a.outs[0].id, join(OUTD, 'fb-720.mp4'));
+    r.to720 = { filebox: a.ms / 1000, fileboxMB: MB(sz(out)), fileboxSsim: videoSsim(src, out, 720) };
+    const n = ff(['-i', src, '-map', '0:V:0', '-map', '0:a:0', '-vf', 'scale=-2:720', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', join(OUTD, 'native-720.mp4')]);
+    Object.assign(r.to720, { native: n.seconds, nativeMB: MB(sz(join(OUTD, 'native-720.mp4'))), nativeSsim: videoSsim(src, join(OUTD, 'native-720.mp4'), 720) });
+    a = await run(page, 'audio-extract', [id], { format: 'mp3', kbps: '192' });
+    r.mp3 = { filebox: a.ms / 1000, native: ff(['-i', src, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', join(OUTD, 'native.mp3')]).seconds };
+    a = await run(page, 'make-gif', [id], { start: '5', length: 4, width: '480', fps: '12' });
+    r.gif = { filebox: a.ms / 1000, fileboxMB: MB(a.outs[0].size),
+      native: ff(['-ss', '5', '-t', '4', '-i', src, '-vf', 'fps=12,scale=480:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', '-loop', '0', join(OUTD, 'native.gif')]).seconds };
+    await page.close();
+    return r;
+  },
+
+  async images(browser) {
+    const page = await app(browser);
+    const files = readdirSync(join(C, 'photos')).filter(f => f.endsWith('.jpg')).map(f => join(C, 'photos', f));
+    const ids = await add(page, files);
+    const a = await run(page, 'img-convert', ids, { format: 'jpg', maxSide: 1600, quality: 85, rename: '{name}' });
+    const n = py('img-batch', join(C, 'photos'), join(OUTD, 'img'), '1600', '85');
+    await page.close();
+    return { photos: files.length, filebox: a.ms / 1000, fileboxMB: MB(a.outs.reduce((s, o) => s + o.size, 0)), native: n.seconds, nativeMB: MB(n.bytes) };
+  },
+
+  async ocr(browser) {
+    const page = await app(browser);
+    const truth = JSON.parse(readFileSync(join(C, 'ocr', 'truth.json'), 'utf8'));
+    const names = Object.keys(truth);
+    const ids = await add(page, names.map(n => join(C, 'ocr', n)));
+    const warm = await run(page, 'ocr', [ids[0]], { output: 'txt', pages: '' }); // loads the engine and language data
+    const r = { coldStart: warm.ms / 1000, kinds: {} };
+    let total = 0;
+    for (const [i, n] of names.entries()) {
+      const a = await run(page, 'ocr', [ids[i]], { output: 'txt', pages: '' });
+      total += a.ms;
+      const text = await page.evaluate(id => window.filebox.state.items.find(i => i.id === id).blob.text(), a.outs[0].id);
+      const kind = n.replace(/^page\d-|\.\w+$/g, '');
+      (r.kinds[kind] ||= []).push(cer(truth[n], text));
+    }
+    for (const k in r.kinds) r.kinds[k] = +(r.kinds[k].reduce((s, x) => s + x, 0) / r.kinds[k].length).toFixed(4);
+    r.secondsPerPage = +(total / names.length / 1000).toFixed(2);
+    r.cerAll = +(Object.values(r.kinds).reduce((s, x) => s + x, 0) / Object.keys(r.kinds).length).toFixed(4);
+    await page.close();
+    return r;
+  },
+
+  // Hancom Office is the reference. Public samples are named; private documents (C:\dev\reports, local only)
+  // are reported as totals only: their names and text never leave this machine.
+  async hwp(browser) {
+    const pub = ['plain.hwp', 'plain.hwpx', 'dist.hwp'].map(f => join(root, 'samples', 'public', 'hwp', f));
+    const priv = process.env.FB_PRIVATE_HWP ? listHwp(process.env.FB_PRIVATE_HWP).slice(0, 25) : [];
+    const page = await app(browser);
+    const r = { public: {}, private: null };
+    const rows = [];
+    for (const [i, f] of [...pub, ...priv].entries()) {
+      const isPriv = i >= pub.length;
+      const tag = isPriv ? `p${i - pub.length}` : basename(f);
+      const refPdf = join(OUTD, `hwp-ref-${tag}.pdf`);
+      let ref;
+      try { ref = py('hwp-ref', f, refPdf); } catch (e) { rows.push({ tag, isPriv, error: 'hangul: ' + e.message.slice(0, 80) }); continue; }
+      const [id] = await add(page, [f]);
+      let a;
+      try { a = await run(page, 'hwp-to-pdf', [id], {}); } catch (e) { rows.push({ tag, isPriv, error: 'filebox: ' + e.message.slice(0, 80) }); continue; }
+      const out = await save(page, a.outs[0].id, join(OUTD, `hwp-fb-${tag}.pdf`));
+      const s = py('pdf-ssim', refPdf, out);
+      const ri = py('pdf-info', refPdf), fi = py('pdf-info', out);
+      rows.push({ tag, isPriv, filebox: a.ms / 1000, hangul: ref.seconds, pagesRef: ri.pages, pagesFb: fi.pages, ssim: s.mean, ssimMin: s.min, textRatio: ri.chars ? fi.chars / ri.chars : 0 });
+      await clear(page);
+    }
+    for (const x of rows.filter(x => !x.isPriv)) r.public[x.tag] = x;
+    const pv = rows.filter(x => x.isPriv && !x.error);
+    if (priv.length) r.private = { docs: priv.length, ok: pv.length, failed: rows.filter(x => x.isPriv && x.error).length,
+      meanSsim: avg(pv.map(x => x.ssim)), pagesMatch: pv.filter(x => x.pagesRef === x.pagesFb).length,
+      meanTextRatio: avg(pv.map(x => Math.min(x.textRatio, 1.2))), fileboxSecondsMean: avg(pv.map(x => x.filebox)), hangulSecondsMean: avg(pv.map(x => x.hangul)) };
+    await page.close();
+    return r;
+  },
+};
+
+function listHwp(dir) {
+  const out = [];
+  const walk = d => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.hwpx?$/i.test(e.name)) out.push(p); } };
+  walk(dir);
+  return out.sort();
+}
+const avg = xs => xs.length ? +(xs.reduce((s, x) => s + x, 0) / xs.length).toFixed(4) : null;
+
+/** character error rate: edit distance / truth length, whitespace ignored */
+export function cer(truth, got) {
+  const a = [...truth.replace(/\s/g, '')], b = [...got.replace(/\s/g, '')];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return a.length ? prev[b.length] / a.length : 0;
+}
+
+/* ── report ── */
+function report() {
+  const files = existsSync(RES) ? readdirSync(RES).filter(f => f.endsWith('.json')) : [];
+  const all = Object.fromEntries(files.map(f => [f.replace('.json', ''), JSON.parse(readFileSync(join(RES, f), 'utf8'))]));
+  writeFileSync(join(root, 'bench', 'results.md'), '```json\n' + JSON.stringify(all, null, 1) + '\n```\n');
+  console.log(Object.keys(all));
+}
+
+/* ── main ── */
+const [label = 'before', ...want] = process.argv.slice(2);
+if (label === 'report') { report(); process.exit(0); }
+const server = await startServer();
+const browser = await launch();
+try {
+  for (const name of want.length ? want : Object.keys(SECTIONS)) {
+    const t = Date.now();
+    process.stdout.write(`${name}… `);
+    let res;
+    try { res = await SECTIONS[name](browser); } catch (e) { res = { error: String(e.message || e).slice(0, 400) }; }
+    const file = join(RES, `${label}-${name}.json`);
+    writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...res }, null, 1));
+    console.log(`${((Date.now() - t) / 1000).toFixed(0)}s`, JSON.stringify(res));
+  }
+} finally {
+  await browser.close();
+  server.stop();
+  rmSync(join(OUTD, 'unzip'), { recursive: true, force: true }); rmSync(join(OUTD, 'untar'), { recursive: true, force: true });
+}
