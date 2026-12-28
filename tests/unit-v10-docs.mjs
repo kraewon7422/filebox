@@ -123,4 +123,50 @@ export default async function ({ test, eq, ok }) {
     eq((doc.match(/<w:tbl>/g) || []).length, 2, 'two Word tables');
     ok(wellFormed(doc), 'document.xml');
   });
+
+  // ragged-right columns: each line ends somewhere between 70 % and 100 % of its column
+  const ragged = (x, y, rows, tag, colW = 220) => {
+    const out = [];
+    for (let r = 0; r < rows; r++) {
+      const n = 5 + (r * 7) % 3; // 5–7 words of 30 pt
+      for (let i = 0; i < n && x + i * 33 + 30 <= x + colW; i++) out.push({ s: `${tag}${r}_${i}`, x0: x + i * 33, x1: x + i * 33 + 30, y0: y + r * 14, y1: y + r * 14 + 10 });
+    }
+    return out;
+  };
+  await test('pdfdoc: ragged-right two columns stay apart (no left+right line glued)', () => {
+    const words = [...ragged(72, 100, 30, 'L'), ...ragged(330, 100, 30, 'R')];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    const text = b.map(x => x.text).join(' | ');
+    const firstR = text.indexOf('R0_0'), lastL = text.lastIndexOf('L29_');
+    ok(lastL >= 0 && firstR > lastL, 'all of the left column before the right one');
+    ok(!b.some(x => x.type === 'table'), 'no table');
+  });
+  await test('pdfdoc: full-width title and abstract above two columns, a caption across the middle', () => {
+    const wide = (y, tag, rows) => prose(72, y, rows, { n: 13, ww: 33.5, last: 13, tag }); // lines across the page
+    const words = [W('논문제목', 250, 40, 18), ...wide(70, 'A', 5),
+      ...prose(72, 160, 12, { tag: 'L', last: 6 }), ...prose(310, 160, 12, { tag: 'R', last: 6 }),
+      ...wide(340, 'C', 1),
+      ...prose(72, 370, 12, { tag: 'M' }), ...prose(310, 370, 12, { tag: 'N' })];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    const t = b.map(x => x.text).join(' ');
+    const at = s => t.indexOf(s);
+    const order = ['논문제목', 'A0_0', 'L0_0', 'L11_5', 'R0_0', 'R11_5', 'C0_0', 'M0_0', 'M11_1', 'N0_0', 'N11_1'];
+    for (let i = 1; i < order.length; i++) ok(at(order[i - 1]) >= 0 && at(order[i]) > at(order[i - 1]), `${order[i - 1]} before ${order[i]}`);
+    ok(!b.some(x => x.type === 'table'), 'no table');
+  });
+  await test('pdfdoc: a lone centred title over two columns stays centred', () => {
+    const words = [W('가운데제목', 268, 60), ...prose(72, 100, 10, { tag: 'L' }), ...prose(310, 100, 10, { tag: 'R' })];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    eq(b[0].text, '가운데제목');
+    eq(b[0].align, 'center');
+  });
+
+  await test('pdfdoc: two prose "columns" with rules across the gap are a table, not columns', () => {
+    const words = [...prose(72, 100, 10, { tag: 'L' }), ...prose(310, 100, 10, { tag: 'R' })];
+    const segs = [100, 170, 240].map(y => ({ x0: 70, x1: 520, y0: y - 1.5 - 0.3, y1: y - 1.5 + 0.3 }));
+    const cols = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    const ruled = PD.pageBlocks({ words, segs, width: 595, height: 842 });
+    ok(cols[0].text.startsWith('L0_0') && cols[0].text.includes('L9_1') && !cols[0].text.includes('R'), 'without rules: columns');
+    ok(!ruled.some(b => b.type === 'p' && b.text.includes('L9_1') && !b.text.includes('R')), 'with rules: not read as a left column');
+  });
 }

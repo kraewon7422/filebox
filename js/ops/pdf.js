@@ -652,7 +652,7 @@ defineOp({
       const blocks = [];
       pages.forEach((pg, i) => {
         const b = PD.pageBlocks(pg, body);
-        if (i && p.breaks && b.length) blocks.push({ type: 'pagebreak' });
+        if (blocks.length && p.breaks && b.length) blocks.push({ type: 'pagebreak' }); // never before the first text (a scanned cover page)
         blocks.push(...b);
       });
       const model = { title: splitName(it.name).stem, blocks };
