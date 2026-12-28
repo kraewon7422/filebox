@@ -46,6 +46,33 @@ export default async function ({ browser, test, eq, ok }) {
         ok(/7Z/.test(msg), msg);
       });
     }
+    if (tag === 'desk') {
+      await test('desk: 7z keeps file dates; a file and a folder of one name, and A/a, all survive', async () => {
+        const r = await page.evaluate(async () => {
+          const F = window.filebox, when = Date.UTC(2020, 0, 2, 3, 4, 6);
+          const mk = n => ({ name: n, blob: new File([n + ' 내용'], n.split('/').pop(), { lastModified: when }) });
+          const added = await F.addFiles([mk('docs'), mk('docs/a.txt'), mk('A.txt'), mk('a.txt')], { from: 'test' });
+          const [o] = await F.runOp('pack-archive', added.map(i => i.id), { format: '7z', level: '5', name: 'dates', password: '' });
+          const { sevenZipClient } = await import('/js/lib/sevenzip-client.js');
+          const { entries } = await sevenZipClient.list(o.blob, o.name, '');
+          return entries.filter(e => !e.isDir).map(e => [e.path, e.mtime && new Date(e.mtime).getUTCFullYear()]).sort();
+        });
+        eq(r.map(x => x[0]), ['A.txt', 'a (2).txt', 'docs (2)', 'docs/a.txt']);
+        ok(r.every(x => x[1] === 2020), 'dates ' + JSON.stringify(r));
+      });
+      await test('desk: a name over 255 bytes is refused for 7z (it would be dropped), allowed for TAR.GZ', async () => {
+        const r = await page.evaluate(async () => {
+          const F = window.filebox, long = '가'.repeat(90) + '.txt';
+          const [it] = await F.addFiles([{ name: long, blob: new Blob(['x']) }], { from: 'test' });
+          let msg = '';
+          try { await F.runOp('pack-archive', [it.id], { format: '7z', level: '1', name: 'long', password: '' }); } catch (e) { msg = e.message; }
+          const [tgz] = await F.runOp('pack-archive', [it.id], { format: 'tar.gz', level: '5', name: 'long', password: '' });
+          return { msg, tgz: tgz.blob.size };
+        });
+        ok(/너무 긴/.test(r.msg), r.msg);
+        ok(r.tgz > 0);
+      });
+    }
     ok(errors.length === 0, errors.join('\n'));
     await page.close();
   }

@@ -91,7 +91,8 @@ export function createEngine(sz, lines) {
       if (cwd) sz.FS.chdir(cwd);
       const { rc, out } = run(args);
       if (rc === 'crash') throw new SevenZipError('7-Zip 엔진이 압축하다 멈췄어요. 파일이 너무 크면 나눠서 묶어 주세요.', 'crash');
-      if (rc !== 0 && rc !== 1) throw new SevenZipError(`압축하지 못했어요: ${out.filter(l => /ERR|Error|error/.test(l)).join(' ').slice(0, 200)}`, rc);
+      // any warning means some file was not added: never hand over an archive with files missing
+      if (rc !== 0) throw new SevenZipError(`압축하지 못했어요: ${out.filter(l => /ERR|Error|error|WARNING/.test(l)).join(' ').slice(0, 200)}`, rc);
       return sz.FS.readFile(outPath);
     } finally {
       try { sz.FS.chdir(here); } catch { /* ignore */ }

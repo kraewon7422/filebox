@@ -30,6 +30,8 @@ function mountSources(files) {
   try { sz.FS.unmount('/src'); } catch { /* not mounted */ }
   try { sz.FS.mkdir('/src'); } catch { /* exists */ }
   sz.FS.mount(sz.WORKERFS, { blobs: files.map(f => ({ name: f.path, data: f.blob })) }, '/src');
+  // WORKERFS stamps every file with 'now': put the real dates back so the 7z keeps them
+  for (const f of files) if (Number.isFinite(f.mtime)) { try { sz.FS.utime('/src/' + f.path, f.mtime, f.mtime); } catch { /* keep now */ } }
 }
 
 self.onmessage = async ({ data: { id, cmd, blob, name, password, paths, files, level } }) => {

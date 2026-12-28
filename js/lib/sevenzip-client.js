@@ -28,13 +28,20 @@ function call(msg) {
   });
 }
 
+// Packing grows the engine's memory to hundreds of MB, and WASM memory never shrinks: when nothing else is waiting,
+// end the worker afterwards (the next job starts a fresh one in well under a second).
+function release(job) {
+  const done = () => { if (worker && !pending.size) { worker.terminate(); worker = null; } };
+  return job.then(r => { done(); return r; }, e => { done(); throw e; });
+}
+
 export const sevenZipClient = {
   list: (blob, name, password) => call({ cmd: 'list', blob, name, password }),
   extract: (blob, name, password, paths) => call({ cmd: 'extract', blob, name, password, paths }),
   /** v11: files [{path, blob}] → 7z bytes */
-  pack7z: (files, level, password) => call({ cmd: 'pack7z', files, level, password }),
+  pack7z: (files, level, password) => release(call({ cmd: 'pack7z', files, level, password })),
   /** v11: one Blob → xz bytes */
-  xz: (blob, name, level) => call({ cmd: 'xz', blob, name, level }),
+  xz: (blob, name, level) => release(call({ cmd: 'xz', blob, name, level })),
   /** Stop a long job: kill the worker (a fresh one starts on next use). */
   abort() {
     if (!worker) return;

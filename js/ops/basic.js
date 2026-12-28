@@ -110,15 +110,26 @@ defineOp({
   async run(items, p, ctx) {
     const total = items.reduce((s, it) => s + it.blob.size, 0);
     const engine = p.format === '7z' || p.format === 'tar.xz';
-    if (engine && total > 1.5 * 2 ** 30) throw new Error(t('7Z, TAR.XZ는 1.5 GB까지 묶을 수 있어요. TAR.GZ나 ZIP을 써 주세요.'));
+    // the 7-Zip engine holds the whole result in memory (about 3× the input at peak): phones get a lower cap
+    const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    const cap = phone ? 0.5 * 2 ** 30 : 1.5 * 2 ** 30;
+    if (engine && total > cap) throw new Error(t('7Z, TAR.XZ는 {0}까지 묶을 수 있어요. TAR.GZ나 ZIP을 써 주세요.', { 0: phone ? '500 MB' : '1.5 GB' }));
     if (!engine && total > 8 * 2 ** 30) throw new Error(t('8 GB가 넘으면 묶을 수 없어요.'));
     if (p.password && p.format !== '7z') throw new Error(t('암호는 7Z 형식에만 걸 수 있어요.'));
-    const files = [], used = new Set();
+    // unique paths, ignoring case (Windows and macOS would overwrite A.txt with a.txt), and never a file named like a
+    // folder another file sits in ('docs' next to 'docs/a.txt' would lose one of them)
+    const files = [], used = new Set(), dirs = new Set();
+    for (const it of items) { const parts = it.name.split('/'); for (let k = 1; k < parts.length; k++) dirs.add(parts.slice(0, k).join('/').toLowerCase()); }
     for (const it of items) {
       let path = it.name;
-      for (let n = 2; used.has(path); n++) path = it.name.replace(/(\.[^./]+)?$/, ` (${n})$1`);
-      used.add(path);
+      for (let n = 2; used.has(path.toLowerCase()) || dirs.has(path.toLowerCase()); n++) path = it.name.replace(/(\.[^./]+)?$/, ` (${n})$1`);
+      used.add(path.toLowerCase());
       files.push({ path, blob: it.blob, mtime: it.blob.lastModified });
+    }
+    if (p.format === '7z') { // the engine's file system cuts names at 255 bytes, and 7-Zip would then skip the file
+      const enc = new TextEncoder();
+      const long = files.find(f => f.path.split('/').some(seg => enc.encode(seg).length > 255));
+      if (long) throw new Error(t('이름이 너무 긴 파일은 7Z에 넣을 수 없어요 (한글 약 85자까지): {0}. 이름을 줄이거나 TAR.GZ를 써 주세요.', { 0: long.path }));
     }
     let name = (p.name || t('묶음')).trim().replace(/\.(7z|tar|tar\.gz|tgz|tar\.xz|txz)$/i, '') || t('묶음');
     name += '.' + p.format;
@@ -130,6 +141,7 @@ defineOp({
       let blob;
       if (p.format === '7z') {
         ctx.progress(null, t('7Z로 압축하는 중'));
+        checkCancel(ctx.signal); // Stop pressed while the engine was loading
         blob = new Blob([await sevenZipClient.pack7z(files, level, p.password || '')], { type: 'application/x-7z-compressed' });
       } else {
         const { tarBlob, gzipBlob } = await import('../core/tarwrite.js');
@@ -138,6 +150,7 @@ defineOp({
         else if (p.format === 'tar.gz') blob = await gzipBlob(tar, ctx.signal, n => ctx.progress(n / tar.size, t('TAR.GZ로 압축하는 중')));
         else {
           ctx.progress(null, t('TAR.XZ로 압축하는 중'));
+          checkCancel(ctx.signal);
           blob = new Blob([await sevenZipClient.xz(tar, 'archive.tar', level)], { type: 'application/x-xz' });
         }
       }
