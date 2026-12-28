@@ -57,22 +57,26 @@ async function pagesOf(it, pageSpec) {
 }
 
 /** OCR words of a canvas → { text, segs } with boxes as 0-1 fractions, lines joined by "\n". */
-async function ocrSegments(canvas, ctx, label) {
+// `both`: also every line of each raw reading (Korean-only and Korean+English). For finding and checking personal
+// details: a value one reading lost in the fusion is still searched; overlapping finds are merged later.
+async function ocrSegments(canvas, ctx, label, { both = false } = {}) {
   const O = await lazy.ocr();
   const r = await O.recognize(canvas, { signal: ctx?.signal, onProgress: p => ctx?.progress?.(null, `${label} ${Math.round(p * 100)}%`) });
   let text = '';
   const segs = [];
-  for (const [li, l] of r.lines.entries()) {
+  const lines = both ? [...r.lines, ...(r.raw?.ko || []), ...(r.raw?.mix || [])] : r.lines;
+  for (const [li, l] of lines.entries()) {
     if (li) text += '\n';
     for (const [wi, w] of l.words.entries()) {
       if (wi) text += ' ';
-      segs.push({ start: text.length, end: text.length + w.text.length, src: 'ocr',
+      segs.push({ start: text.length, end: text.length + w.text.length, src: 'ocr', fused: li < r.lines.length,
         box: { x0: w.box.x0 / canvas.width, y0: w.box.y0 / canvas.height, x1: w.box.x1 / canvas.width, y1: w.box.y1 / canvas.height } });
       text += w.text;
     }
   }
   return { text, segs };
 }
+// (segs carry `fused`: true for the fused reading, the one a text layer is built from)
 
 /**
  * Text and positions of one page: a PDF's own text (exact characters) AND the OCR of the drawn page (what can
@@ -87,7 +91,7 @@ async function readPage(it, page, ctx, label) {
   }
   const c = await page.draw(OCR_DPI);
   try {
-    const o = await ocrSegments(c, ctx, label);
+    const o = await ocrSegments(c, ctx, label, { both: true });
     if (!own?.text.trim()) return o;
     const shift = own.text.length + 1;
     return { text: `${own.text}\n${o.text}`, segs: [...own.segs, ...o.segs.map(s => ({ ...s, start: s.start + shift, end: s.end + shift }))] };
@@ -237,7 +241,7 @@ async function paintAndCheck(it, p, extra, covered, on, ctx, label) {
   // read the page with the covered parts blanked out in white: big black blocks make Tesseract take whole
   // lines for pictures. The same pixels are gone either way; then the boxes are painted black.
   paint(c, boxes, '#fff');
-  const seen = await ocrSegments(c, ctx, label);
+  const seen = await ocrSegments(c, ctx, label, { both: true });
   paint(c, boxes);
   const left = leftIn(seen.text, covered, 3); // two-letter values also appear inside ordinary words
   // a box that slipped leaves a piece of the number next to it: 3+ digits of a covered number right beside
@@ -249,7 +253,7 @@ async function paintAndCheck(it, p, extra, covered, on, ctx, label) {
     if (d.length >= 3 && boxes.some(b => overlaps(near(b), s.box)) && digits.some(x => x.includes(d))) left.push(d);
   }
   if (left.length) { c.width = c.height = 0; throw leakError(left.length); }
-  const words = seen.segs.filter(s => !boxes.some(b => overlaps(b, s.box))).map(s => ({ text: seen.text.slice(s.start, s.end), box: s.box }));
+  const words = seen.segs.filter(s => s.fused && !boxes.some(b => overlaps(b, s.box))).map(s => ({ text: seen.text.slice(s.start, s.end), box: s.box }));
   return { canvas: c, words };
 }
 

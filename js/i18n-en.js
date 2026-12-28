@@ -1002,4 +1002,5 @@ export default {
   "압축 작업자가 멈췄어요.": "The compression worker stopped.",
   "압축 작업자를 멈췄어요.": "Stopped the compression workers.",
   "개인정보 {0}건+": "{0}+ personal details",
+  "시간 초과": "timed out",
 };
