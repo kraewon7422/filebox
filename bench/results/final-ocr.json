@@ -1,0 +1,18 @@
+{
+ "at": "2026-12-28T22:16:07.193Z",
+ "coldStart": 3.5163599999994037,
+ "kinds": {
+  "clean": 0.0008,
+  "lowres": 0.0013,
+  "blur": 0.0018,
+  "noise": 0.0013,
+  "skew": 0.0022,
+  "photo": 0.0092,
+  "en-clean": 0,
+  "en-photo": 0.0034,
+  "mix-clean": 0.0116,
+  "mix-photo": 0.0202
+ },
+ "secondsPerPage": 1.96,
+ "cerAll": 0.0052
+}

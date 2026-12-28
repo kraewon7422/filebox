@@ -1,0 +1,27 @@
+{
+ "at": "2026-12-28T22:14:51.041Z",
+ "coldStart": 0.3702250000089407,
+ "durationS": 30,
+ "to720": {
+  "filebox": 9.007855000004172,
+  "fileboxMB": 9.6,
+  "fileboxSsim": 0.966344,
+  "native": 2.2310332999999956,
+  "nativeMB": 4.64,
+  "nativeSsim": 0.991914
+ },
+ "to720high": {
+  "filebox": 43.79944999998808,
+  "fileboxMB": 7.83,
+  "fileboxSsim": 0.994906
+ },
+ "mp3": {
+  "filebox": 0.3143299999982119,
+  "native": 0.16122950000000127
+ },
+ "gif": {
+  "filebox": 2.977875,
+  "fileboxMB": 0.68,
+  "native": 0.6004289999999892
+ }
+}

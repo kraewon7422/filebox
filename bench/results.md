@@ -69,6 +69,24 @@
   "native": 4.010420499995234,
   "nativeMB": 4.07
  },
+ "after-ocr": {
+  "at": "2026-12-28T19:27:41.622Z",
+  "coldStart": 3.46329999999702,
+  "kinds": {
+   "clean": 0.0008,
+   "lowres": 0.0013,
+   "blur": 0.0018,
+   "noise": 0.0013,
+   "skew": 0.0022,
+   "photo": 0.0092,
+   "en-clean": 0,
+   "en-photo": 0.0034,
+   "mix-clean": 0.0116,
+   "mix-photo": 0.0202
+  },
+  "secondsPerPage": 1.92,
+  "cerAll": 0.0052
+ },
  "after-pdf": {
   "at": "2026-12-28T16:26:58.331Z",
   "sourceMB": 66.09,
@@ -257,6 +275,187 @@
    "filebox": 3.012,
    "fileboxMB": 0.68,
    "native": 0.5309061000000002
+  }
+ },
+ "final-archive": {
+  "at": "2026-12-28T22:11:38.604Z",
+  "unzip": {
+   "filebox": 0.7146850000023842,
+   "files": 600,
+   "native": 0.7019941000035033
+  },
+  "untarxz": {
+   "filebox": 1.6202249999940395,
+   "files": 300,
+   "native": 1.345559699999285
+  },
+  "zip": {
+   "filebox": 0.6015399999916553,
+   "fileboxMB": 32.07,
+   "native": 1.0836254000023473,
+   "nativeMB": 32.2
+  },
+  "targz": {
+   "filebox": 0.8675100000053644,
+   "fileboxMB": 31.98,
+   "native": 1.1288901000079932,
+   "nativeMB": 32.11
+  },
+  "tarxz": {
+   "filebox": 19.524665000006557,
+   "fileboxMB": 30.68,
+   "native": 22.75190429999202,
+   "nativeMB": 30.64
+  },
+  "sevenz": {
+   "filebox": 22.352965000003575,
+   "fileboxMB": 30.61,
+   "native": 22.75190429999202,
+   "nativeMB": 30.64
+  }
+ },
+ "final-images": {
+  "at": "2026-12-28T22:14:59.266Z",
+  "photos": 24,
+  "filebox": 2.9421499999910594,
+  "fileboxMB": 3.38,
+  "native": 3.902742099991883,
+  "nativeMB": 4.07
+ },
+ "final-ocr": {
+  "at": "2026-12-28T22:16:07.193Z",
+  "coldStart": 3.5163599999994037,
+  "kinds": {
+   "clean": 0.0008,
+   "lowres": 0.0013,
+   "blur": 0.0018,
+   "noise": 0.0013,
+   "skew": 0.0022,
+   "photo": 0.0092,
+   "en-clean": 0,
+   "en-photo": 0.0034,
+   "mix-clean": 0.0116,
+   "mix-photo": 0.0202
+  },
+  "secondsPerPage": 1.96,
+  "cerAll": 0.0052
+ },
+ "final-pdf": {
+  "at": "2026-12-28T22:13:44.421Z",
+  "sourceMB": 66.09,
+  "pages": 12,
+  "fb_8MB": {
+   "seconds": 3.772645000010729,
+   "MB": 2.76,
+   "textKept": 1,
+   "ssim": 0.9954
+  },
+  "fb_3MB": {
+   "seconds": 3.7351749999970196,
+   "MB": 2.76,
+   "textKept": 1,
+   "ssim": 0.9954
+  },
+  "pymupdf_150dpi": {
+   "seconds": 4.52633710000373,
+   "MB": 3.79,
+   "textKept": 1,
+   "ssim": 0.9963
+  },
+  "pymupdf_96dpi": {
+   "seconds": 3.1941264000051888,
+   "MB": 1.66,
+   "textKept": 1,
+   "ssim": 0.9947
+  }
+ },
+ "final-video": {
+  "at": "2026-12-28T22:14:51.041Z",
+  "coldStart": 0.3702250000089407,
+  "durationS": 30,
+  "to720": {
+   "filebox": 9.007855000004172,
+   "fileboxMB": 9.6,
+   "fileboxSsim": 0.966344,
+   "native": 2.2310332999999956,
+   "nativeMB": 4.64,
+   "nativeSsim": 0.991914
+  },
+  "to720high": {
+   "filebox": 43.79944999998808,
+   "fileboxMB": 7.83,
+   "fileboxSsim": 0.994906
+  },
+  "mp3": {
+   "filebox": 0.3143299999982119,
+   "native": 0.16122950000000127
+  },
+  "gif": {
+   "filebox": 2.977875,
+   "fileboxMB": 0.68,
+   "native": 0.6004289999999892
+  }
+ },
+ "v11-archive": {
+  "at": "2026-12-28T20:59:19.404Z",
+  "unzip": {
+   "filebox": 0.7234149999916554,
+   "files": 600,
+   "native": 0.7277888999960851
+  },
+  "untarxz": {
+   "filebox": 1.628344999998808,
+   "files": 300,
+   "native": 1.3932373999996344
+  },
+  "zip": {
+   "filebox": 1.8262099999934436,
+   "fileboxMB": 32.07,
+   "native": 1.139422399995965,
+   "nativeMB": 32.2
+  },
+  "targz": {
+   "filebox": 0.8662349999994039,
+   "fileboxMB": 31.98,
+   "native": 1.043286399988574,
+   "nativeMB": 32.11
+  },
+  "tarxz": {
+   "filebox": 19.25005500000715,
+   "fileboxMB": 30.68,
+   "native": 23.726153199997498,
+   "nativeMB": 30.64
+  },
+  "sevenz": {
+   "filebox": 21.807665000006555,
+   "fileboxMB": 30.61,
+   "native": 23.726153199997498,
+   "nativeMB": 30.64
+  }
+ },
+ "v11-bgremove": {
+  "at": "2026-12-28T22:06:01.729Z",
+  "n": 38,
+  "iou": {
+   "dis": 0.8921,
+   "ppm": 0.9891
+  },
+  "gpuSeconds": 1.71,
+  "cpuSeconds": [
+   {
+    "subject": "object",
+    "s": 10.14
+   },
+   {
+    "subject": "person",
+    "s": 3.06
+   }
+  ],
+  "native": {
+   "ppm": 0.9893,
+   "dis": 0.8925,
+   "seconds": 2.98,
+   "n": 38
   }
  }
 }
