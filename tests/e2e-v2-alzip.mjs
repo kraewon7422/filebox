@@ -56,6 +56,24 @@ export default async function ({ browser, test, eq, ok }) {
       eq(await overflowScan(page), [], 'overflow');
     });
 
+    await test(`${tag}: unpack with the whole split set selected (review2#2)`, async () => {
+      const ids = await page.evaluate(() => window.filebox.state.items.filter(i => i.name.startsWith('split_store')).map(i => i.id));
+      eq(ids.length, 3);
+      const out = await page.evaluate(ids => window.filebox.runOp('unpack', ids).then(a => a.map(i => i.name)), ids);
+      eq(out.length, 4, out.join(','));
+    });
+
+    await test(`${tag}: 멈추기 stops a big EGG in the worker, and it opens again after`, async () => {
+      await upload(page, [join(E, 'bzip2_big.egg')]);
+      await waitAnnotated(page);
+      const id = await idOf(page, 'bzip2_big.egg');
+      const res = page.evaluate(id => window.filebox.runOp('unpack', [id]).then(() => 'done', e => e.message), id);
+      await new Promise(r => setTimeout(r, 150));
+      await page.click('#cancelBtn');
+      eq(await res, '멈췄어요.');
+      eq(await unpack(page, id), ['huge.txt:8100000']);
+    });
+
     await test(`${tag}: no console errors`, async () => { eq(page.errors, []); });
     await page.close();
   }

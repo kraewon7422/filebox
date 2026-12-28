@@ -9,6 +9,12 @@
 //          drawMissing?: async (ch) => {png:Uint8Array, ratio:number} | null   // browser canvas fallback }
 // Returns { bytes: Uint8Array, pages, missing: Map<char,count>, imaged: Map<char,count> }
 
+/** The HWP parser marks footnotes inline as [^n] (Markdown). PDF and plain text use [n]. */
+export function plainMarks(doc) {
+  const fix = t => t.replace(/\[\^(\d+)\]/g, '[$1]');
+  return { ...doc, blocks: doc.blocks.map(b => b.type === 'p' ? { ...b, text: fix(b.text) } : { ...b, cells: b.cells.map(r => r.map(fix)) }) };
+}
+
 const SIZES = { A4: [595.28, 841.89], Letter: [612, 792], B5: [498.9, 708.66] };
 
 export async function textToPdf(PDFLib, fontkit, fonts, doc, opts = {}) {

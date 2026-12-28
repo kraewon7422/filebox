@@ -14,6 +14,10 @@ import { decodeName, safePath } from './names.js';
 import { openEgg } from './egg.js';
 import { openAlz } from './alz.js';
 
+/** In the browser .alz/.egg go through a worker (set by ops/archive.js); Node tests call the readers directly. */
+let alzip = (type, blob, opt) => (type === 'egg' ? openEgg : openAlz)(blob, opt);
+export function setAlzip(fn) { alzip = fn; }
+
 /** sevenZip: { list(blob, name, password) → {entries,…}, extract(blob, name, password, paths|null) → [{path,data}] } */
 let sevenZip = null;
 export function setSevenZip(impl) { sevenZip = impl; }
@@ -31,8 +35,7 @@ export function canOpen(det) {
 
 export async function openArchive(blob, det, { name = '', password, volumes = [] } = {}) {
   const ext = det?.ext;
-  if (ext === 'egg') return openEgg(blob, { name, password, volumes });
-  if (ext === 'alz') return openAlz(blob, { name, password, volumes });
+  if (ext === 'egg' || ext === 'alz') return alzip(ext, blob, { name, password, volumes });
   if (ext === 'tar') return tarArchive(blob);
   if (ext === 'gz') return gzArchive(blob, name);
   if (SEVEN_EXTS.has(ext)) return sevenArchive(blob, name || `archive.${ext}`, password);

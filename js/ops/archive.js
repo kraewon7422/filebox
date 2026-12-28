@@ -1,6 +1,7 @@
 // v1 tools: archive browser (preview, pick, risk scan, passwords), unpack, repack with fixed names.
 import { defineOp, defineAnnotator, checkCancel, Cancelled } from './registry.js';
-import { openArchive, canOpen, setSevenZip, PasswordError } from '../core/archive.js';
+import { openArchive, canOpen, setSevenZip, setAlzip, PasswordError } from '../core/archive.js';
+import { openAlzip, abortAlzip } from '../lib/alzip-client.js';
 import { scanEntries } from '../core/risk.js';
 import { safePath, hasDecomposedHangul } from '../core/names.js';
 import { humanSize, splitName } from '../core/bytes.js';
@@ -11,19 +12,21 @@ import { h, icon, downloadBlob } from '../ui.js';
 import { renderPreview } from './basic.js';
 
 setSevenZip(sevenZipClient);
+if (typeof Worker !== 'undefined') setAlzip(openAlzip);
 
 const TRAY_LIMIT = 400; // more than this many files → suggest a ZIP instead of flooding the tray
 const ENC_LABEL = { cp949: 'CP949(한국어 Windows)', shift_jis: 'Shift-JIS(일본어)', gbk: 'GBK(중국어)' };
 
 /* ───────── split ALZip archives: name.alz + name.a00, name.a01 … / name.vol1.egg, name.vol2.egg … ───────── */
 const EGG_VOL = /^(.*)\.vol(\d+)\.egg$/i;
-const ALZ_PART = /^(.*)\.a(\d\d)$/i;
+const ALZ_PART = /^(.*)\.([a-z])(\d\d)$/i; // .a00 … .a99, then .b00 (part 101) …
 /** Which part of a split archive this item is: {base, n} (n = 1 for the first part), or null. */
 export function splitPart(it) {
   let m = EGG_VOL.exec(it.name);
   if (m) return { kind: 'egg', base: m[1].toLowerCase(), n: Number(m[2]) };
   m = ALZ_PART.exec(it.name);
-  if (m) return { kind: 'alz', base: m[1].toLowerCase(), n: Number(m[2]) + 2 };
+  // ALZ continuation parts carry the ALZ signature too, so "report.c01" that isn't ALZ is left alone
+  if (m && it.det?.ext === 'alz') return { kind: 'alz', base: m[1].toLowerCase(), n: (m[2].toLowerCase().charCodeAt(0) - 97) * 100 + Number(m[3]) + 2 };
   if (it.det?.ext === 'alz') return { kind: 'alz', base: splitName(it.name).stem.toLowerCase(), n: 1 };
   return null;
 }
@@ -31,9 +34,16 @@ export function splitPart(it) {
 function volumesFor(it, items = []) {
   const me = splitPart(it);
   if (!me || me.n !== 1) return [];
-  return items.map(o => ({ o, p: o === it ? null : splitPart(o) }))
-    .filter(x => x.p && x.p.kind === me.kind && x.p.base === me.base && x.p.n > 1)
-    .sort((a, b) => a.p.n - b.p.n).map(x => x.o.blob);
+  // one item per part number, and stop at the first gap (the reader then names the missing part)
+  const byN = new Map();
+  for (const o of items) {
+    if (o === it) continue;
+    const p = splitPart(o);
+    if (p && p.kind === me.kind && p.base === me.base && p.n > 1 && !byN.has(p.n)) byN.set(p.n, o.blob);
+  }
+  const out = [];
+  for (let n = 2; byN.has(n); n++) out.push(byN.get(n));
+  return out;
 }
 /** A later part (.a00, .vol2.egg): not opened on its own. */
 const isLaterPart = it => (splitPart(it)?.n ?? 1) > 1;
@@ -101,11 +111,12 @@ async function annotateArchive(it, env) {
 
 /** Turn entry paths into safe, unique output names. */
 function uniqueNames(entries, prefix = '') {
-  const used = new Set();
+  const used = new Set(), next = new Map(); // next suffix per base name: linear even with 100k copies of one name
   return entries.map(e => {
     const base = prefix + (safePath(e.path) || 'file');
-    let path = base;
-    for (let n = 2; used.has(path.toLowerCase()); n++) path = base.replace(/(\.[^./]+)?$/, ` (${n})$1`);
+    let path = base, n = next.get(base.toLowerCase()) || 2;
+    while (used.has(path.toLowerCase())) path = base.replace(/(\.[^./]+)?$/, ` (${n++})$1`);
+    next.set(base.toLowerCase(), n);
     used.add(path.toLowerCase());
     return path;
   });
@@ -121,7 +132,7 @@ function guardArchive(a, pick) {
 
 /** Make ctx.signal stop the 7-Zip worker too. */
 function wireCancel(ctx) {
-  ctx.signal?.addEventListener('abort', () => sevenZipClient.abort(), { once: true });
+  ctx.signal?.addEventListener('abort', () => { sevenZipClient.abort(); abortAlzip(); }, { once: true });
 }
 
 const fileEntries = (a, r, skipDanger) => a.entries.filter(e => !e.isDir && !e.isLink && !(skipDanger && r.perEntry.get(e.path)?.level === 'danger'));
@@ -130,16 +141,18 @@ const fileEntries = (a, r, skipDanger) => a.entries.filter(e => !e.isDir && !e.i
 defineOp({
   id: 'unpack', group: '압축', title: '압축 풀기',
   desc: 'zip · 7z · rar · tar · gz · cab · iso … 안을 미리 보고, 필요한 것만 고르고, 위험한 파일은 걸러서 꺼내요.',
-  accepts: items => items.length >= 1 && items.every(it => canOpen(it.det)),
-  suggest: items => items.every(it => it.det.kind === 'archive'),
+  // a whole split set may be selected: later parts ride along with the first one
+  accepts: items => items.some(it => canOpen(it.det) && !isLaterPart(it)) && items.every(it => canOpen(it.det) || isLaterPart(it)),
+  suggest: items => items.every(it => it.det.kind === 'archive' || isLaterPart(it)),
   params: [
     { key: 'skipDanger', label: '위험한 파일은 빼고 풀기', type: 'checkbox', default: true, help: '문서로 위장한 실행 파일, 압축 밖으로 나가는 경로 같은 것들이에요.' },
     { key: 'password', label: '암호 (있으면)', type: 'password', default: '' },
   ],
-  async view(items, ctx) { return browse(items[0], ctx); },
+  async view(items, ctx) { return browse(items.find(it => !isLaterPart(it)), ctx); },
   async run(items, p, ctx) {
     wireCancel(ctx);
     const out = [];
+    items = items.filter(it => !isLaterPart(it));
     for (const it of items) {
       checkCancel(ctx.signal);
       const a = await openItem(it, ctx, p.password || undefined);
@@ -282,6 +295,9 @@ async function browse(it, ctx) {
     const stale = () => my !== peekSeq;
     pv.replaceChildren(h('p.hint', `${e.path} 꺼내는 중…`));
     if (e.usize > 80 * 2 ** 20) { pv.replaceChildren(h('p.hint', '80 MB가 넘는 파일은 꺼낸 다음 작업대에서 보세요.')); return; }
+    // a solid archive has to decode everything to reach one file
+    const solidTotal = a.solid ? a.entries.reduce((s, x) => s + (x.usize || 0), 0) : 0;
+    if (solidTotal > 512 * 2 ** 20) { pv.replaceChildren(h('p.hint', `통째 압축(solid)이라 미리 보려면 ${humanSize(solidTotal)}를 다 풀어야 해요. '압축 풀기'로 꺼내 주세요.`)); return; }
     try {
       const m = await extractWithPassword(a, [e], a.password, ctx);
       if (stale()) return;
@@ -325,3 +341,4 @@ async function browse(it, ctx) {
 }
 
 export { hasDecomposedHangul };
+export const _test = { splitPart, volumesFor, uniqueNames };

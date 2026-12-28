@@ -3,7 +3,7 @@
 import { loadPyodide } from '../../vendor/pyodide/pyodide.mjs';
 import * as PDFLib from '../../vendor/pdf-lib/pdf-lib.esm.min.js';
 import fontkit from '../../vendor/pdf-lib/fontkit.mjs';
-import { textToPdf } from '../core/textpdf.js';
+import { textToPdf, plainMarks } from '../core/textpdf.js';
 
 const base = new URL('../../', import.meta.url);
 let py = null, fonts = null;
@@ -12,10 +12,13 @@ const say = (id, progress, note) => self.postMessage({ id, progress, note });
 async function python(id) {
   if (py) return py;
   say(id, 0.05, '한글 문서 엔진 준비 중 (처음 한 번만 받아요)…');
-  py = await loadPyodide({ indexURL: new URL('vendor/pyodide/', base).href });
-  const src = await (await fetch(new URL('js/py/hwp_fast.py', base))).text();
-  py.FS.writeFile('/home/pyodide/hwp_fast.py', src);
-  py.runPython('import sys, json\nsys.path.insert(0, "/home/pyodide")\nimport hwp_fast');
+  // keep the engine only once the parser imported fine, so a failed download can be retried
+  const engine = await loadPyodide({ indexURL: new URL('vendor/pyodide/', base).href });
+  const res = await fetch(new URL('js/py/hwp_fast.py', base));
+  if (!res.ok) throw new Error('한글 문서 엔진 파일을 받지 못했어요. 다시 해 보세요.');
+  engine.FS.writeFile('/home/pyodide/hwp_fast.py', await res.text());
+  engine.runPython('import sys, json\nsys.path.insert(0, "/home/pyodide")\nimport hwp_fast');
+  py = engine;
   return py;
 }
 
@@ -24,7 +27,7 @@ const getFont = n => {
   if (!fontCache.has(n)) fontCache.set(n, fetch(new URL(`vendor/fonts/${n}`, base)).then(r => {
     if (!r.ok) throw new Error(`글꼴 ${n}을 못 받았어요`);
     return r.arrayBuffer();
-  }).then(b => new Uint8Array(b)));
+  }).then(b => new Uint8Array(b)).catch(e => { fontCache.delete(n); throw e; }));
   return fontCache.get(n);
 };
 async function loadFonts() {
@@ -64,7 +67,7 @@ async function parse(id, bytes) {
   try {
     const json = p.runPython(`
 try:
-    _r = json.dumps({"ok": True, "doc": hwp_fast.parse("/tmp/in.hwp")}, ensure_ascii=False)
+    _r = json.dumps({"ok": True, "doc": hwp_fast.parse("/tmp/in.hwp", headers=True)}, ensure_ascii=False)
 except hwp_fast.HwpError as _e:
     _r = json.dumps({"ok": False, "error": str(_e)}, ensure_ascii=False)
 _r`);
@@ -85,7 +88,7 @@ self.onmessage = async ({ data: { id, cmd, bytes, doc, opts } }) => {
       const d = doc || await parse(id, bytes);
       say(id, 0.6, 'PDF 조판 중…');
       const f = await loadFonts();
-      const r = await textToPdf(PDFLib, fontkit, f, d, { ...opts, drawMissing });
+      const r = await textToPdf(PDFLib, fontkit, f, plainMarks(d), { ...opts, drawMissing });
       const result = { bytes: r.bytes, pages: r.pages, missing: [...r.missing], imaged: [...r.imaged], meta: d.meta };
       self.postMessage({ id, ok: true, result }, [r.bytes.buffer]);
     } else throw new Error(`unknown command ${cmd}`);

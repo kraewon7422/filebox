@@ -4,6 +4,7 @@ import { defineOp, all, isExt, checkCancel } from './registry.js';
 import { hwpClient } from '../lib/hwp-client.js';
 import { withExt, splitName } from '../core/bytes.js';
 import { readText } from '../ui.js';
+import { plainMarks } from '../core/textpdf.js';
 
 const isHwp = it => (it.det?.ext === 'hwp' && it.det.detail !== 'hwp3') || it.det?.ext === 'hwpx';
 
@@ -47,6 +48,7 @@ defineOp({
 
 /** Same text output as hwp_fast's to_text / to_markdown (kept in step with hwp-mcp). */
 function docToText(doc, fmt) {
+  if (fmt !== 'md') doc = plainMarks(doc);
   const out = [];
   const cell = t => t.replace(/\|/g, '\\|').replace(/\n/g, '<br>').trim();
   if (fmt === 'md') {
