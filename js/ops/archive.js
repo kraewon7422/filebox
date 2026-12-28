@@ -145,6 +145,8 @@ defineOp({
   // a whole split set may be selected: later parts ride along with the first one
   accepts: items => items.some(it => canOpen(it.det) && !isLaterPart(it)) && items.every(it => canOpen(it.det) || isLaterPart(it)),
   suggest: items => items.every(it => it.det.kind === 'archive' || isLaterPart(it)),
+  // in a recipe, only real archives are unpacked: HWPX, DOCX and XLSX are ZIPs inside but are documents
+  recipeFits: it => it.det?.kind === 'archive' || isLaterPart(it),
   params: [
     { key: 'skipDanger', label: '위험한 파일은 빼고 풀기', type: 'checkbox', default: true, help: '위장한 실행 파일, 압축 밖으로 나가는 경로' },
     { key: 'password', label: '암호 (있으면)', type: 'password', default: '' },

@@ -54,6 +54,7 @@ defineOp({
   desc: '여러 PDF와 이미지를 고른 순서대로 한 파일로',
   accepts: items => items.length >= 2 && all(items, it => isPdf(it) || isImg(it)) && items.some(isPdf),
   suggest: items => items.filter(isPdf).length >= 2,
+  recipeFits: it => isPdf(it) || isImg(it),
   params: [{ key: 'imagePage', label: '사진 쪽 크기', type: 'select', default: 'A4', options: [['A4', 'A4에 맞추기'], ['fit', '사진 크기 그대로']] }],
   async run(items, p, ctx) {
     const parts = [];
@@ -325,6 +326,7 @@ defineOp({
 defineOp({
   id: 'pdf-lock', group: 'PDF', icon: 'lock', title: '암호 설정',
   desc: 'AES-256 암호, 인쇄와 복사 제한',
+  recipe: false, // a recipe never keeps a password, and this tool needs one
   accepts: items => all(items, isPdf),
   params: [
     { key: 'user', label: '여는 암호', type: 'password', default: '' },

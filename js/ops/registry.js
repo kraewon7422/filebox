@@ -8,6 +8,7 @@
 //   run(items, params, ctx) → Promise<[{name, blob, note?}]>     non-interactive (usable in recipes)
 //   view?(items, ctx) → Promise<void>                            interactive tool in the big sheet; adds items via ctx.add()
 //   recipe?: boolean                                             default true when run() exists
+//   recipeFits?(item) → boolean     in a recipe: which single files this step takes (default: accepts([item]))
 // })
 // ctx: { progress(f, msg), log(msg, kind), signal, ask(msg, opts), add(outItems, fromItem), sheet(title) }
 

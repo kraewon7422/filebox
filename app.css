@@ -202,6 +202,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .field input:not([type=checkbox]):not([type=range]), .field select, .field textarea { min-height: 44px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--paper); width: 100%; }
 .field.inline { grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
 .field.inline input { width: 20px; height: 20px; accent-color: var(--ink); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row-end { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
 
 /* log + progress */
@@ -367,3 +368,21 @@ dialog::backdrop { background: rgb(30 18 5 / .45); }
 @media (max-width: 860px) { .piigrid { grid-template-columns: minmax(0, 1fr); } .piipages { max-height: none; } }
 .piibusy .piisvg { pointer-events: none; opacity: .75; }
 .piigrid + .afoot { position: sticky; bottom: 0; margin: 0 -4px; padding: 12px 4px 4px; background: linear-gradient(to bottom, transparent, var(--paper) 30%); z-index: 2; }
+
+/* v6: recipes */
+.recipe-top { gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.recipes { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.recipe { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-md, 10px); background: var(--card); }
+.recipe-main { display: grid; gap: 4px; min-width: 0; }
+.recipe-main b { font-size: var(--fs-2); overflow-wrap: anywhere; }
+.recipe-steps { color: var(--ink-2); font-size: var(--fs-1); word-break: keep-all; overflow-wrap: anywhere; }
+.recipe-actions { gap: 6px; flex-wrap: wrap; }
+.recipe-edit { margin: 8px 0 12px; padding: 0; list-style: none; display: grid; gap: 10px; }
+.recipe-step { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; background: var(--card); }
+.recipe-step-head { justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.recipe-step-head .row { gap: 4px; }
+.recipe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 4px 12px; margin-top: 6px; }
+.recipe-add { align-items: end; gap: 8px; flex-wrap: wrap; }
+.recipe-add .field { flex: 1 1 220px; margin: 0; }
+.recipe-h { margin: 20px 0 4px; }
+.btn.armed { color: var(--danger); border-color: var(--danger); }

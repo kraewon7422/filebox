@@ -7,6 +7,7 @@ import { renderPreview } from './ops/basic.js';
 import { h, text, icon, toast, downloadBlob, openSheet, ask } from './ui.js';
 import { t, tr, applyStatic, setLang, getLang } from './i18n.js';
 import { writeZip } from './core/zip.js';
+import { openRecipes, runRecipe } from './recipes.js';
 
 const $ = s => document.querySelector(s);
 const state = { items: [], sel: new Set(), nextId: 1, running: null, activeOp: null };
@@ -215,6 +216,32 @@ async function runOp(op, items, params, { quiet = false } = {}) {
   }
 }
 
+/** Run a recipe on items, like a tool: progress bar, stop button, results added to the workbench at the end. */
+async function runRecipeOn(recipe, items, { quiet = false } = {}) {
+  if (state.running) { toast('다른 작업이 아직 돌고 있어요.', 'err'); return null; }
+  if (!items.length) { toast(t('작업대에서 파일을 고르면 실행할 수 있습니다.'), 'err'); return null; }
+  const ctrl = new AbortController();
+  state.running = ctrl;
+  $('#cancelBtn').onclick = () => ctrl.abort();
+  const t0 = performance.now();
+  const title = t('레시피 "{0}"', { 0: recipe.name });
+  try {
+    const outs = await runRecipe(recipe, items, { makeCtx: op => makeCtx(op, ctrl), log }, ctrl.signal);
+    const added = outs.length ? await addFiles(outs, { from: title }) : [];
+    log(t('{0}: {1}개 결과 ({2}초)', { 0: title, 1: added.length, 2: ((performance.now() - t0) / 1000).toFixed(1) }), 'ok');
+    if (!quiet) toast(t('{0} 끝. 결과 {1}개가 작업대에 올라갔어요.', { 0: title, 1: added.length }));
+    return added;
+  } catch (e) {
+    if (e instanceof Cancelled || ctrl.signal.aborted) { log(`${title}: 멈춤`); toast('멈췄어요.'); }
+    else { console.error(e); log(`${title}: ${e.message}`, 'err'); toast(e.message || String(e), 'err'); }
+    if (quiet) throw e;
+    return null;
+  } finally {
+    state.running = null;
+    $('#progress').hidden = true;
+  }
+}
+
 async function runView(op, items) {
   const ctrl = new AbortController();
   const ctx = makeCtx(op, ctrl);
@@ -289,13 +316,15 @@ function wireInput() {
   $('#selAll').addEventListener('change', e => { state.sel = e.target.checked ? new Set(state.items.map(i => i.id)) : new Set(); render(); });
   $('#dlSel').addEventListener('click', downloadSelected);
   $('#rmSel').addEventListener('click', () => removeItems(new Set(state.sel)));
-  document.getElementById('sheet').addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target.id === 'sheet') e.currentTarget.close(); });
+  // the close button and a click beside the sheet ask first, like Escape does (a view may hold unsaved work)
+  document.getElementById('sheet').addEventListener('click', e => {
+    if (!e.target.closest('[data-close]') && e.target.id !== 'sheet') return;
+    const d = e.currentTarget;
+    if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+  });
   $('#aboutBtn').addEventListener('click', about);
   $('#jumpBtn').addEventListener('click', () => $('.panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  $('#recipesBtn').addEventListener('click', () => {
-    const op = OPS.find(o => o.id === 'recipes');
-    if (op) runView(op, selected()); else toast('레시피는 v6에서 추가 예정');
-  });
+  $('#recipesBtn').addEventListener('click', () => openRecipes({ selected, run: r => runRecipeOn(r, selected()) }));
   const net = () => { $('#net').textContent = navigator.onLine ? t('온라인') : t('오프라인'); $('#net').classList.toggle('off', !navigator.onLine); };
   addEventListener('online', net); addEventListener('offline', net); net();
   for (const b of document.querySelectorAll('[data-lang]')) b.addEventListener('click', () => setLang(b.dataset.lang));
@@ -336,6 +365,7 @@ window.filebox = {
     const items = ids ? state.items.filter(it => ids.includes(it.id)) : selected();
     return runOp(op, items, { ...defaults(op), ...params }, { quiet: true });
   },
+  runRecipe: (recipe, ids) => runRecipeOn(recipe, state.items.filter(it => ids.includes(it.id)), { quiet: true }),
   openView: (id, ids) => runView(OPS.find(o => o.id === id), state.items.filter(it => ids.includes(it.id))),
   ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, renderPreview,
 };

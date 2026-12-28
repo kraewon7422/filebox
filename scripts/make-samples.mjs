@@ -304,4 +304,10 @@ execFileSync('python', [join(root, 'scripts', 'make_media.py'), out], { stdio: '
     put('홍길동_신청서.pdf', await d.save());
   }
 }
+// ── v6: a homework bundle for the recipe test: an HWP, a PDF and a photo in one zip ──
+put('recipe-homework.zip', await writeZip([
+  { path: '과제/1_보고서.hwp', data: readFileSync(join(root, 'samples', 'public', 'hwp', 'plain.hwp')) },
+  { path: '과제/2_자료.pdf', data: readFileSync(join(out, 'sample-3p.pdf')) },
+  { path: '과제/3_사진.jpg', data: readFileSync(join(out, 'img.jpg')) },
+]));
 console.log('samples written to', out);
