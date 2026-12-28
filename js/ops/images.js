@@ -101,6 +101,91 @@ defineOp({
   },
 });
 
+/* ── v11: screenshots of one scrolled screen → one tall image ── */
+const MAX_H = 30000; // browsers refuse taller canvases; a longer result is cut into parts
+
+defineOp({
+  id: 'img-stitch', group: '이미지', icon: 'stitch', title: '스크린샷 이어 붙이기',
+  desc: '스크롤하며 찍은 화면을 한 장으로',
+  accepts: items => items.length >= 2 && all(items, isImg),
+  params: [
+    { key: 'order', label: '순서', type: 'select', default: 'name', options: [['name', '파일 이름 순 (찍은 시간 순)'], ['list', '목록 순']], help: '위에서 아래로 이 순서대로 붙여요' },
+    { key: 'format', label: '저장 형식', type: 'select', default: 'png', options: [['png', 'PNG (선명함)'], ['jpg', 'JPG (작은 용량)']] },
+  ],
+  async run(items, p, ctx) {
+    if (p.order !== 'list') items = [...items].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const L = await lib(), S = await import('../core/stitch.js');
+    const canvases = [];
+    for (const [i, it] of items.entries()) {
+      checkCancel(ctx.signal);
+      ctx.progress(i / items.length * 0.5, t('{0} 여는 중', { 0: it.name }));
+      let c = await L.decodeImage(it.blob, it.det.ext);
+      if (canvases.length && c.width !== canvases[0].width) { // a different width: scale to the first shot's
+        const k = canvases[0].width / c.width, d = document.createElement('canvas');
+        d.width = canvases[0].width; d.height = Math.max(1, Math.round(c.height * k));
+        d.getContext('2d').drawImage(c, 0, 0, d.width, d.height);
+        c = d;
+      }
+      canvases.push(c);
+    }
+    const profiles = canvases.map(c => S.rowProfiles(L.canvasToImageData(c)));
+    const found = [];
+    for (let i = 1; i < profiles.length; i++) { // one join at a time: progress, Stop, and a breath for the page
+      checkCancel(ctx.signal);
+      ctx.progress(0.5 + 0.1 * (i - 1) / (profiles.length - 1), t('겹치는 곳 찾는 중'));
+      await new Promise(r => setTimeout(r, 0));
+      found.push(S.findJoin(profiles[i - 1], profiles[i]));
+    }
+    let order = canvases.map((_, i) => i);
+    const misses = list => list.filter(j => j.d == null).length;
+    if (misses(found)) { // shot while scrolling up? try the other way round and keep the order that joins more
+      const back = [];
+      for (let i = profiles.length - 1; i > 0; i--) { checkCancel(ctx.signal); await new Promise(r => setTimeout(r, 0)); back.push(S.findJoin(profiles[i], profiles[i - 1])); }
+      if (misses(back) < misses(found)) {
+        order = order.reverse();
+        found.splice(0, found.length, ...back);
+        ctx.log(t('아래에서 위로 찍은 순서라 거꾸로 붙였어요.'));
+      }
+    }
+    const shotsInOrder = order.map(i => canvases[i]);
+    const { pieces, joins } = S.planFromJoins(order.map(i => profiles[i]), found);
+    joins.forEach((j, i) => {
+      if (j.d == null) ctx.log(t('{0}번과 {1}번 사이에 겹치는 곳이 없어 그대로 이어 붙였어요.', { 0: i + 1, 1: i + 2 }), 'warn');
+    });
+    // draw, cutting into parts under the canvas height limit
+    const parts = [[]];
+    let hNow = 0;
+    for (const pc of pieces) {
+      const ph = pc.y1 - pc.y0;
+      if (hNow + ph > MAX_H && parts[parts.length - 1].length) { parts.push([]); hNow = 0; }
+      parts[parts.length - 1].push(pc);
+      hNow += ph;
+    }
+    const W = canvases[0].width, out = [];
+    const base = splitName(items[0].name).stem;
+    for (const [k, part] of parts.entries()) {
+      checkCancel(ctx.signal);
+      const c = document.createElement('canvas');
+      c.width = W; c.height = part.reduce((s, pc) => s + pc.y1 - pc.y0, 0);
+      const g = c.getContext('2d');
+      let y = 0;
+      for (const pc of part) {
+        g.drawImage(shotsInOrder[pc.img], 0, pc.y0, W, pc.y1 - pc.y0, 0, y, W, pc.y1 - pc.y0);
+        for (const q of pc.patches || []) { // a floating button covered with the content from the next shot
+          const x0 = Math.floor(q.b0 * W / S.BINS), x1 = Math.ceil((q.b1 + 1) * W / S.BINS), hh = q.y1 - q.y0;
+          g.drawImage(shotsInOrder[q.img], x0, q.sy, x1 - x0, hh, x0, y + q.y0 - pc.y0, x1 - x0, hh);
+        }
+        y += pc.y1 - pc.y0;
+      }
+      const blob = new Blob([await L.encodeCanvas(c, p.format, 0.92)], { type: L.MIME[p.format] });
+      const name = `${base}_${t('이어붙임')}${parts.length > 1 ? `_${k + 1}` : ''}.${p.format}`;
+      out.push({ name, blob, note: `${W}×${c.height} · ${humanSize(blob.size)}` });
+      ctx.progress(0.6 + 0.4 * (k + 1) / parts.length);
+    }
+    return out;
+  },
+});
+
 defineOp({
   id: 'img-fit', group: '이미지', icon: 'shrink', title: '이미지 용량 줄이기',
   desc: '정한 KB 이하로, 화질은 최대한 유지',

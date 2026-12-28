@@ -113,3 +113,39 @@ _g = _r.Random(6)
 big = Image.effect_noise((1600, 1200), 40).convert("RGB")
 ImageDraw.Draw(big).rectangle((0, 0, 320, 1200), fill=(220, 40, 30))
 big.save(out / "photo-rot6.jpg", "JPEG", exif=ex6.tobytes(), quality=90)
+
+# v11 screenshot stitching: a long chat, shot 3 times while scrolling (phone 540x960: status bar with a clock that
+# changes, a fixed input bar at the bottom). stitch-truth.png = what the joined picture must look like.
+_cf = ImageFont.truetype(str(root / "vendor" / "fonts" / "Pretendard-Regular.ttf"), 22)
+CW, CH, TOPB, BOTB = 540, 960, 64, 96
+chat = Image.new("RGB", (CW, 2600), (178, 199, 218))
+cd_ = ImageDraw.Draw(chat)
+_rc = _r.Random(11)
+y = 20
+for i in range(40):
+    mine = i % 3 == 1
+    words = "".join(_rc.choice("가나다라마바사아자차카타파하 ") for _ in range(_rc.randint(6, 30))).strip() or "네"
+    text = f"{i + 1:02d}. {words}"
+    w = min(380, 30 + 22 * len(text) // 2)
+    x0 = CW - w - 20 if mine else 20
+    cd_.rounded_rectangle((x0, y, x0 + w, y + 46), 12, fill=(255, 235, 51) if mine else (255, 255, 255))
+    cd_.text((x0 + 14, y + 10), text[: (w - 20) // 11], font=_cf, fill=(20, 20, 20))
+    y += 62
+chat = chat.crop((0, 0, CW, y + 10))
+body = CH - TOPB - BOTB
+def _shot(s, clock):
+    im = Image.new("RGB", (CW, CH))
+    im.paste(chat.crop((0, s, CW, s + body)), (0, TOPB))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, CW - 1, TOPB - 1), fill=(40, 40, 40))  # PIL includes the end pixel; d.text((20, 18), f"오후 9:{clock:02d}", font=_cf, fill=(255, 255, 255))
+    d.rectangle((0, CH - BOTB, CW, CH), fill=(250, 250, 250)); d.rounded_rectangle((20, CH - 76, CW - 100, CH - 20), 20, outline=(200, 200, 200), width=2)
+    return im
+starts = [0, 610, 1215]
+for k, s in enumerate(starts):
+    _shot(s, 10 + k).save(out / f"stitch_{k + 1}.png", "PNG")
+_shot(starts[1], 11).save(out / "stitch_2.jpg", "JPEG", quality=85)
+truth = Image.new("RGB", (CW, TOPB + starts[-1] + body + BOTB))
+truth.paste(_shot(0, 10).crop((0, 0, CW, TOPB)), (0, 0))
+truth.paste(chat.crop((0, 0, CW, starts[-1] + body)), (0, TOPB))
+truth.paste(_shot(starts[-1], 12).crop((0, CH - BOTB, CW, CH)), (0, TOPB + starts[-1] + body))
+truth.save(out / "stitch-truth.png", "PNG")
