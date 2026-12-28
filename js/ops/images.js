@@ -191,6 +191,69 @@ defineOp({
   },
 });
 
+/* ── v11: remove the background (AI model in the browser, nothing uploaded) ── */
+defineOp({
+  id: 'img-bg-remove', group: '이미지', icon: 'eraser', title: '배경 지우기',
+  desc: '사람이나 물건만 남기고 배경을 투명하게',
+  accepts: items => items.length >= 1 && all(items, isImg),
+  params: [
+    { key: 'subject', label: '남길 것', type: 'select', default: 'person', options: [['person', '사람 (인물 사진, 증명사진)'], ['object', '물건, 동물, 그 밖의 것']],
+      help: '처음 한 번 모델을 받아요 (사람 88 MB, 물건 72 MB)' },
+    { key: 'output', label: '결과', type: 'select', default: 'png', options: [['png', '투명 배경 PNG'], ['white', '흰 배경 JPG'], ['mask', '흑백 마스크 PNG']] },
+  ],
+  async run(items, p, ctx) {
+    const L = await lib(), B = await import('../lib/bgremove.js');
+    const stop = () => B.abort();
+    ctx.signal?.addEventListener('abort', stop, { once: true });
+    // phones get a smaller working size (several full-size copies are held while compositing)
+    const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    const maxSide = phone ? 4000 : 8000;
+    const out = [];
+    try {
+      for (const [i, it] of items.entries()) {
+        checkCancel(ctx.signal);
+        const part = f => ctx.progress((i + f) / items.length, t('{0} 배경 지우는 중', { 0: it.name }));
+        part(0);
+        const c = await L.decodeImage(it.blob, it.det.ext, { maxSide });
+        const W = c.width, H = c.height;
+        const { mask, ep } = await B.maskOf(p.subject, await createImageBitmap(c), f => ctx.progress((i + f * 0.6) / items.length, t('모델 받는 중 {0}%', { 0: Math.round(f * 100) })));
+        checkCancel(ctx.signal);
+        part(0.8);
+        // the 1024×1024 mask, stretched back to the picture's size (smooth edges)
+        const m = document.createElement('canvas');
+        m.width = m.height = B.MASK_SIZE;
+        const mi = new ImageData(B.MASK_SIZE, B.MASK_SIZE);
+        for (let k = 0; k < mask.length; k++) { mi.data[k * 4] = mi.data[k * 4 + 1] = mi.data[k * 4 + 2] = mask[k]; mi.data[k * 4 + 3] = 255; }
+        m.getContext('2d').putImageData(mi, 0, 0);
+        const big = document.createElement('canvas');
+        big.width = W; big.height = H;
+        const bg = big.getContext('2d');
+        bg.imageSmoothingQuality = 'high';
+        bg.drawImage(m, 0, 0, W, H);
+        const alpha = bg.getImageData(0, 0, W, H).data;
+        m.width = m.height = 0;
+        const g = c.getContext('2d'), px = g.getImageData(0, 0, W, H), d = px.data;
+        for (let k = 0; k < d.length; k += 4) {
+          const a = alpha[k];
+          if (p.output === 'mask') { d[k] = d[k + 1] = d[k + 2] = a; d[k + 3] = 255; }
+          else if (p.output === 'white') { const f = a / 255; d[k] = d[k] * f + 255 * (1 - f); d[k + 1] = d[k + 1] * f + 255 * (1 - f); d[k + 2] = d[k + 2] * f + 255 * (1 - f); d[k + 3] = 255; }
+          else d[k + 3] = Math.min(d[k + 3], a);
+        }
+        g.putImageData(px, 0, 0);
+        big.width = big.height = 0;
+        const ext = p.output === 'white' ? 'jpg' : 'png';
+        const blob = new Blob([await L.encodeCanvas(c, ext, 0.92)], { type: L.MIME[ext] });
+        c.width = c.height = 0;
+        const tag = p.output === 'mask' ? t('마스크') : t('배경제거');
+        out.push({ name: `${stem(it)}_${tag}.${ext}`, blob, note: `${W}×${H} · ${ep === 'webgpu' ? 'GPU' : 'CPU'} · ${humanSize(blob.size)}` });
+      }
+    } finally {
+      ctx.signal?.removeEventListener('abort', stop);
+    }
+    return out;
+  },
+});
+
 defineOp({
   id: 'img-fit', group: '이미지', icon: 'shrink', title: '이미지 용량 줄이기',
   desc: '정한 KB 이하로, 화질은 최대한 유지',

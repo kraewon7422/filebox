@@ -1,0 +1,25 @@
+{
+ "at": "2026-12-28T22:06:01.729Z",
+ "n": 38,
+ "iou": {
+  "dis": 0.8921,
+  "ppm": 0.9891
+ },
+ "gpuSeconds": 1.71,
+ "cpuSeconds": [
+  {
+   "subject": "object",
+   "s": 10.14
+  },
+  {
+   "subject": "person",
+   "s": 3.06
+  }
+ ],
+ "native": {
+  "ppm": 0.9893,
+  "dis": 0.8925,
+  "seconds": 2.98,
+  "n": 38
+ }
+}

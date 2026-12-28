@@ -149,3 +149,33 @@ truth.paste(_shot(0, 10).crop((0, 0, CW, TOPB)), (0, 0))
 truth.paste(chat.crop((0, 0, CW, starts[-1] + body)), (0, TOPB))
 truth.paste(_shot(starts[-1], 12).crop((0, CH - BOTB, CW, CH)), (0, TOPB + starts[-1] + body))
 truth.save(out / "stitch-truth.png", "PNG")
+
+# v11 background removal: a shaded mug and a ball on a wooden table with a patterned wall; bg-object_mask.png = truth
+import numpy as _np
+_W, _H = 900, 700
+_yy, _xx = _np.mgrid[0:_H, 0:_W].astype(_np.float32)
+_rg = _r.Random(21)
+_wall = _np.stack([200 + 20 * _np.sin(_xx / 23) * _np.sin(_yy / 31), 190 + 15 * _np.cos(_xx / 41), 170 + 10 * _np.sin(_yy / 17)], -1)
+_table = _np.stack([150 + 30 * _np.sin(_xx / 9 + _np.sin(_yy / 40) * 3), 100 + 20 * _np.sin(_xx / 9 + 1), 60 + 10 * _np.sin(_xx / 13)], -1)
+_bg = _np.where((_yy > 430)[..., None], _table, _wall)
+_mask = _np.zeros((_H, _W), _np.float32)
+# mug body: a shaded cylinder 300..520 x, 250..560 y; handle: a ring on the right
+_body = (_xx >= 300) & (_xx <= 520) & (_yy >= 250) & (_yy <= 560)
+_ring = (((_xx - 545) / 70) ** 2 + ((_yy - 390) / 85) ** 2 <= 1) & (((_xx - 545) / 40) ** 2 + ((_yy - 390) / 55) ** 2 > 1) & (_xx > 520)
+_shade = 0.55 + 0.45 * _np.cos((_xx - 380) / 140)
+_mug = _np.stack([40 + 160 * _shade, 90 + 120 * _shade, 170 + 70 * _shade], -1)
+# ball: a shaded sphere
+_d2 = ((_xx - 690) ** 2 + (_yy - 500) ** 2)
+_ball = _d2 <= 85 ** 2
+_lit = _np.clip(1 - ((_xx - 665) ** 2 + (_yy - 470) ** 2) / (2 * 85 ** 2), 0.15, 1)
+_ballc = _np.stack([230 * _lit + 20, 60 * _lit, 50 * _lit], -1)
+_img = _bg.copy()
+_img[_body | _ring] = _mug[_body | _ring]
+_img[_ball] = _ballc[_ball]
+_mask[_body | _ring | _ball] = 1
+# soft shadow on the table (background, must stay out of the mask)
+_sh = _np.exp(-(((_xx - 430) / 150) ** 2 + ((_yy - 575) / 18) ** 2)) * 0.5
+_img = _np.where((_mask == 0)[..., None] & (_yy > 430)[..., None], _img * (1 - _sh[..., None]), _img)
+_img = _np.clip(_img + _np.array([_rg.gauss(0, 3) for _ in range(3)]), 0, 255).astype(_np.uint8)
+Image.fromarray(_img).save(out / "bg-object.png", "PNG")
+Image.fromarray((_mask * 255).astype(_np.uint8)).save(out / "bg-object_mask.png", "PNG")

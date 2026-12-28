@@ -8,7 +8,7 @@ const VENDOR = 'filebox-vendor-v5';
 const APP = [
   './', 'index.html', 'app.css', 'manifest.webmanifest', 'icon.svg',
   'assets/marble.webp', 'js/theme.js',
-  'js/app.js', 'js/i18n.js', 'js/i18n-en.js', 'js/core/pii.js', 'js/lib/ocr.js', 'js/ops/privacy.js', 'js/lib/office.js', 'js/ops/office.js', 'js/core/subs.js', 'js/core/xlsx.js', 'js/core/tables.js', 'js/core/docwrite.js', 'js/core/pdfdoc.js', 'js/core/tarwrite.js', 'js/core/stitch.js', 'js/lib/ffmpeg.js', 'js/lib/webcodecs.js', 'js/ops/media.js', 'js/recipes.js', 'js/ops/tidy.js', 'js/ops/transfer.js', 'js/lib/transfer.js', 'js/lib/nostr.js', 'js/core/diff.js', 'js/core/dupes.js',
+  'js/app.js', 'js/i18n.js', 'js/i18n-en.js', 'js/core/pii.js', 'js/lib/ocr.js', 'js/ops/privacy.js', 'js/lib/office.js', 'js/ops/office.js', 'js/core/subs.js', 'js/core/xlsx.js', 'js/core/tables.js', 'js/core/docwrite.js', 'js/core/pdfdoc.js', 'js/core/tarwrite.js', 'js/core/stitch.js', 'js/lib/bgremove.js', 'js/workers/bgremove.worker.js', 'js/lib/ffmpeg.js', 'js/lib/webcodecs.js', 'js/ops/media.js', 'js/recipes.js', 'js/ops/tidy.js', 'js/ops/transfer.js', 'js/lib/transfer.js', 'js/lib/nostr.js', 'js/core/diff.js', 'js/core/dupes.js',
   'js/core/aes.js',
   'js/core/alz.js',
   'js/core/archive.js',

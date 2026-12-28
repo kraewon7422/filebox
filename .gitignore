@@ -11,3 +11,4 @@ __pycache__/
 bench/corpus/
 bench/out/
 _site/
+.cache/

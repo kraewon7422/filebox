@@ -59,6 +59,10 @@ const FILES = [
   ['@rhwp/core/rhwp.js', 'rhwp/rhwp.js'],
   ['@rhwp/core/rhwp_bg.wasm', 'rhwp/rhwp_bg.wasm'],
   ['@rhwp/core/LICENSE', 'rhwp/LICENSE'],
+  // background removal: onnxruntime-web (MIT), the WebGPU build (also runs the same models on the CPU)
+  ['onnxruntime-web/dist/ort.webgpu.min.mjs', 'ort/ort.webgpu.min.mjs'],
+  ['onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs', 'ort/ort-wasm-simd-threaded.asyncify.mjs'],
+  ['onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm', 'ort/ort-wasm-simd-threaded.asyncify.wasm'],
   // Office (LibreOffice in WebAssembly, MPL-2.0): the two big files are gzipped below
   ['@matbee/libreoffice-converter/dist/browser.js', 'libreoffice/browser.js'],
   ['@matbee/libreoffice-converter/dist/browser.worker.global.js', 'libreoffice/browser.worker.global.js'],
@@ -132,5 +136,51 @@ writeFileSync(join(out, 'libreoffice/LICENSE.txt'),
   'Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\n' +
   'Source: https://www.npmjs.com/package/@matbee/libreoffice-converter (version 2.7.2).\n' +
   'The files here are unmodified; soffice.wasm and soffice.data are gzip-compressed copies.\n');
+// Background-removal models, from Hugging Face at a pinned revision, checked by SHA-256 and kept in .cache/models
+// (gitignored) so a rebuild does not download them again. Chosen on 24 DIS5K test photos + 14 portraits (bench/):
+// person = ormbg fp16 (portraits IoU 0.989), object = BiRefNet V2 lite fp16 (objects IoU 0.892).
+{
+  const { createHash } = await import('node:crypto');
+  const { noCeilMode } = await import('./onnx-noceil.mjs');
+  const cache = join(root, '.cache', 'models');
+  mkdirSync(cache, { recursive: true });
+  mkdirSync(join(out, 'bgremove'), { recursive: true });
+  const sha = b => createHash('sha256').update(b).digest('hex');
+  const MODELS = [
+    { to: 'person.onnx', url: 'https://huggingface.co/onnx-community/ormbg-ONNX/resolve/034e2d884afbab897e10e78fc5bb566b29533fd6/onnx/model_fp16.onnx',
+      sha: '06e4236d2c2fae771f56b6e4723b6ed870a554b661ea4da4a74f650bbd53cf57', patched: '017770ac431da0ae1a3505f01d8fdbc222533d644831e38fa4c61ebad968009a' },
+    { to: 'object.onnx', url: 'https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K/resolve/d7cd1a5619e74af544957590039dcc3268f68eab/onnx/model_fp16.onnx',
+      sha: 'e43369393a48ff4fd4d3ece9bc5fb42fab89a94777a2115787edae3b87891a31' },
+  ];
+  for (const m of MODELS) {
+    const file = join(cache, m.sha + '.onnx');
+    let data = existsSync(file) ? readFileSync(file) : null;
+    if (!data || sha(data) !== m.sha) {
+      console.log('downloading', m.to, '…');
+      const r = await fetch(m.url);
+      if (!r.ok) { console.error('MODEL DOWNLOAD FAILED', m.to, r.status); process.exitCode = 1; continue; }
+      data = Buffer.from(await r.arrayBuffer());
+      if (sha(data) !== m.sha) { console.error('MODEL HASH MISMATCH', m.to); process.exitCode = 1; continue; }
+      writeFileSync(file, data);
+    }
+    const buf = new Uint8Array(data);
+    if (m.patched) {
+      const k = noCeilMode(buf);
+      if (sha(buf) !== m.patched) { console.error('MODEL PATCH MISMATCH', m.to, k); process.exitCode = 1; continue; }
+    }
+    writeFileSync(join(out, 'bgremove', m.to), buf);
+    n++; bytes += buf.length;
+  }
+  writeFileSync(join(out, 'ort/LICENSE.txt'),
+    'onnxruntime-web 1.31.1, MIT License, Copyright (c) Microsoft Corporation.\n' +
+    'Source: https://github.com/microsoft/onnxruntime (npm package onnxruntime-web). Files are unmodified.\n');
+  writeFileSync(join(out, 'bgremove/LICENSE.txt'),
+    'person.onnx: ormbg by schirrmacher, Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).\n' +
+    '  Source: https://huggingface.co/onnx-community/ormbg-ONNX (onnx/model_fp16.onnx, revision 034e2d8).\n' +
+    '  Modified: the ceil_mode attribute of every MaxPool node is set to 0 (same output for the 1024x1024 input;\n' +
+    '  needed for WebGPU). See scripts/onnx-noceil.mjs.\n' +
+    'object.onnx: BiRefNet V2 lite (DIS5K) by Peng Zheng et al., MIT License, Copyright (c) 2025 Peng Zheng.\n' +
+    '  Source: https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K (onnx/model_fp16.onnx, revision d7cd1a5), unmodified.\n');
+}
 // The HWP parser is our own file (copied from hwp-mcp); it lives in js/py/, not vendor/.
-console.log(`vendor: ${n}/${FILES.length} entries, ${(bytes / 1048576).toFixed(1)} MB`);
+console.log(`vendor: ${n}/${FILES.length + 2} entries, ${(bytes / 1048576).toFixed(1)} MB`);

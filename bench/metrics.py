@@ -67,6 +67,25 @@ def main(cmd, *a):
         with tarfile.open(a[1], mode, **kw) as tf:
             for f in files: tf.add(f, f.name)
         return out(seconds=time.perf_counter() - t, bytes=os.path.getsize(a[1]), files=len(files))
+    if cmd == "bg-ref":
+        # the same two models (vendor/bgremove) in native onnxruntime on the CPU: IoU against the true masks
+        import onnxruntime as ort
+        from PIL import Image
+        cfg = {"ppm": ("person.onnx", 0.0, 1.0, False), "dis": ("object.onnx", np.array([.485, .456, .406]), np.array([.229, .224, .225]), True)}
+        res, secs = {}, []
+        for kind, (f, mean, std, sig) in cfg.items():
+            s = ort.InferenceSession(str(Path(a[1]) / f), providers=["CPUExecutionProvider"])
+            for img in sorted(Path(a[0]).glob(kind + "_*.jpg")):
+                im = Image.open(img).convert("RGB"); W, H = im.size
+                gt = np.asarray(Image.open(str(img)[:-4] + "_mask.png").convert("L")) > 127
+                t0 = time.perf_counter()
+                x = (np.asarray(im.resize((1024, 1024), Image.BILINEAR), np.float32) / 255 - mean) / std
+                y = np.asarray(s.run(None, {s.get_inputs()[0].name: x.transpose(2, 0, 1)[None].astype(np.float32)})[-1], np.float32).squeeze()
+                if sig: y = 1 / (1 + np.exp(-y))
+                m = np.asarray(Image.fromarray((y * 255).astype(np.uint8)).resize((W, H), Image.BILINEAR)) > 127
+                secs.append(time.perf_counter() - t0)
+                res.setdefault(kind, []).append(float((m & gt).sum() / max(1, (m | gt).sum())))
+        return out(**{k: round(float(np.mean(v)), 4) for k, v in res.items()}, seconds=round(float(np.mean(secs)), 2), n=sum(len(v) for v in res.values()))
     if cmd == "pdf-compress":
         import pymupdf
         doc = pymupdf.open(a[0])

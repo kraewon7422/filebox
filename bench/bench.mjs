@@ -1,7 +1,7 @@
 // filebox benchmark: the same files through filebox (headless Chrome) and through native tools.
 //
 //   python bench/make_corpus.py                 (once: bench/corpus/)
-//   node bench/bench.mjs [label] [section...]   label = before | after | ...; sections: archive pdf video images ocr hwp
+//   node bench/bench.mjs [label] [section...]   label = before | after | ...; sections: archive pdf video images bgremove ocr hwp
 //   node bench/bench.mjs report                 → bench/REPORT.md from bench/results/*.json
 //
 // Every filebox number is measured inside the page (performance.now around window.filebox.runOp), after the
@@ -159,6 +159,43 @@ const SECTIONS = {
     const n = py('img-batch', join(C, 'photos'), join(OUTD, 'img'), '1600', '85');
     await page.close();
     return { photos: files.length, filebox: a.ms / 1000, fileboxMB: MB(a.outs.reduce((s, o) => s + o.size, 0)), native: n.seconds, nativeMB: MB(n.bytes) };
+  },
+
+  // v11 background removal: DIS5K test photos (objects) and PPM-100 portraits with true masks, kept in
+  // bench/corpus/bg (local only: their licences do not allow sharing). IoU in the browser vs the same models in
+  // native onnxruntime; time per picture on the GPU path and the CPU path.
+  async bgremove(browser) {
+    const page = await app(browser);
+    const dir = join(C, 'bg'), pics = readdirSync(dir).filter(f => f.endsWith('.jpg')).sort();
+    const r = { n: pics.length, iou: {}, gpuSeconds: [], cpuSeconds: [] };
+    for (const f of pics) {
+      const kind = f.slice(0, 3), [pid, tid] = await add(page, [join(dir, f), join(dir, f.replace('.jpg', '_mask.png'))]);
+      const res = await page.evaluate(async (pid, tid, subject) => {
+        const F = window.filebox, t0 = performance.now();
+        const [o] = await F.runOp('img-bg-remove', [pid], { subject, output: 'mask' });
+        const ms = performance.now() - t0;
+        const px = async b => { const im = await createImageBitmap(b); const c = new OffscreenCanvas(im.width, im.height); const g = c.getContext('2d'); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
+        const a = await px(o.blob), t = await px(F.state.items.find(i => i.id === tid).blob);
+        let i = 0, u = 0;
+        for (let k = 0; k < a.length; k += 4) { const m = a[k] > 127, g = t[k] > 127; if (m && g) i++; if (m || g) u++; }
+        F.remove?.([pid, tid, o.id]);
+        return { iou: i / u, ms, note: o.note };
+      }, pid, tid, kind === 'ppm' ? 'person' : 'object');
+      (r.iou[kind] ||= []).push(res.iou);
+      if (r.iou[kind].length > 1) r.gpuSeconds.push(res.ms / 1000); // the first of each model includes loading it
+    }
+    for (const k in r.iou) r.iou[k] = +(r.iou[k].reduce((s, x) => s + x, 0) / r.iou[k].length).toFixed(4);
+    await page.evaluate(() => { window.filebox.bgCpu = true; });
+    for (const f of ['dis_00.jpg', 'dis_01.jpg', 'ppm_00.jpg', 'ppm_01.jpg']) {
+      const [pid] = await add(page, [join(dir, f)]);
+      const subject = f.startsWith('ppm') ? 'person' : 'object';
+      const a = await run(page, 'img-bg-remove', [pid], { subject, output: 'png' });
+      if (!f.endsWith('00.jpg')) r.cpuSeconds.push({ subject, s: +(a.ms / 1000).toFixed(2) });
+    }
+    r.gpuSeconds = +(r.gpuSeconds.reduce((s, x) => s + x, 0) / r.gpuSeconds.length).toFixed(2);
+    r.native = py('bg-ref', dir, join(root, 'vendor', 'bgremove'));
+    await page.close();
+    return r;
   },
 
   async ocr(browser) {
