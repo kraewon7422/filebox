@@ -111,8 +111,8 @@ function renderTools() {
         if (!preview) try { sug = !!o.suggest?.(items); } catch { /* ignore */ }
         return h('li', h('button.tool', {
           type: 'button', class: sug ? 'tool suggest' : 'tool', dataset: { op: o.id },
-          'aria-disabled': preview ? 'true' : null, 'aria-current': state.activeOp === o ? 'true' : null,
-          onclick: () => preview ? toast(t('먼저 작업대에서 파일을 고르세요.')) : openOp(o),
+          'aria-disabled': preview && !o.standalone ? 'true' : null, 'aria-current': state.activeOp === o ? 'true' : null,
+          onclick: () => preview && !o.standalone ? toast(t('먼저 작업대에서 파일을 고르세요.')) : openOp(o),
         }, icon(o.icon || 'box', 'ti'), h('b', t(o.title)), h('span', t(o.desc)), h('i', { 'aria-hidden': 'true' }, '›')));
       })));
   }).filter(Boolean));
@@ -187,6 +187,8 @@ function makeCtx(op, ctrl) {
     add: (outs, fromName) => addFiles(outs, { from: fromName || t(op.title) }),
     items: () => state.items,
     remove: ids => removeItems(new Set(ids)),
+    /** a view's slow part is over: hide the bar under the sheet */
+    idle: () => { if (!state.running) bar.hidden = true; },
   };
 }
 
@@ -242,11 +244,11 @@ async function runRecipeOn(recipe, items, { quiet = false } = {}) {
   }
 }
 
-async function runView(op, items) {
+async function runView(op, items, opts) {
   const ctrl = new AbortController();
   const ctx = makeCtx(op, ctrl);
   $('#cancelBtn').onclick = () => ctrl.abort();
-  try { await op.view(items, ctx); }
+  try { await op.view(items, ctx, opts); }
   catch (e) { console.error(e); log(`${op.title}: ${e.message}`, 'err'); toast(e.message, 'err'); }
   finally { if (!state.running) $('#progress').hidden = true; }
 }
@@ -336,14 +338,14 @@ function wireInput() {
 }
 
 function about() {
-  const { body } = openSheet('도움말', t('파일상자 v3'));
+  const { body } = openSheet('도움말', t('파일상자 v8'));
   body.append(
     h('ol.steps',
       h('li', '파일이나 폴더를 작업대에 놓습니다.'),
       h('li', '파일을 고르면 쓸 수 있는 도구만 남습니다. 빨간 점은 추천 도구입니다.'),
       h('li', '결과는 작업대에 새 파일로 추가됩니다. 여러 개를 저장하면 ZIP 하나로 받습니다.')),
     h('dl.kv',
-      h('dt', '처리 위치'), h('dd', '이 기기의 브라우저. 서버로 보내는 파일 0개.'),
+      h('dt', '처리 위치'), h('dd', '이 기기의 브라우저. 폰 ↔ PC 전송만 같은 와이파이로 주고받음.'),
       h('dt', '오프라인'), h('dd', '한 번 연 도구는 인터넷 없이 작동.'),
       h('dt', '큰 엔진'), h('dd', 'HWP 변환 약 13MB, 압축 엔진 약 2MB. 처음 한 번만 내려받음.')),
   );
@@ -358,6 +360,12 @@ applyStatic();
 wireInput();
 render();
 
+// a phone that scanned the PC's QR code opens with ?join=CODE: go straight to the transfer screen
+import('./ops/transfer.js').then(({ takeJoinCode }) => {
+  const join = takeJoinCode();
+  if (join) runView(OPS.find(o => o.id === 'transfer'), [], { join });
+});
+
 // Test/automation hook (used by tests/e2e.mjs; harmless for users).
 window.filebox = {
   state, addFiles, runOp: async (id, ids, params = {}) => {
@@ -366,6 +374,6 @@ window.filebox = {
     return runOp(op, items, { ...defaults(op), ...params }, { quiet: true });
   },
   runRecipe: (recipe, ids) => runRecipeOn(recipe, state.items.filter(it => ids.includes(it.id)), { quiet: true }),
-  openView: (id, ids) => runView(OPS.find(o => o.id === id), state.items.filter(it => ids.includes(it.id))),
+  openView: (id, ids, opts) => runView(OPS.find(o => o.id === id), state.items.filter(it => ids.includes(it.id)), opts),
   ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, renderPreview,
 };

@@ -41,7 +41,8 @@ export default async function ({ browser, test, eq, ok }) {
     });
     await test(`${tag}: inspect sheet shows image preview + sha`, async () => {
       const id = await page.evaluate(() => window.filebox.state.items.find(i => i.name === 'img.png').id);
-      await page.click(`.item[data-id="${id}"] .icon-btn[title="미리보기"]`);
+      // find and click in one step inside the page: the list may re-render in between under load
+      await page.waitForFunction(i => { const b = document.querySelector(`.item[data-id="${i}"] .icon-btn[title="미리보기"]`); if (b) b.click(); return !!b; }, {}, id);
       await page.waitForSelector('#sheet[open] .preview img');
       await page.waitForFunction(() => /^[0-9a-f]{64}$/.test(document.querySelector('#sha')?.textContent || ''));
       await shot(page, `v0-${tag}-inspect`);

@@ -50,6 +50,8 @@ const FILES = [
   ['@ffmpeg/util/dist/esm', 'ffmpeg/util'],
   ['@ffmpeg/core/dist/esm/ffmpeg-core.js', 'ffmpeg/core/ffmpeg-core.js'],
   ['@ffmpeg/core/dist/esm/ffmpeg-core.wasm', 'ffmpeg/core/ffmpeg-core.wasm'],
+  // QR code (phone ↔ PC transfer)
+  ['qrcode-generator/dist/qrcode.mjs', 'qrcode/qrcode.mjs'],
   // fonts
   ['pretendard/dist/web/static/woff2/Pretendard-Regular.woff2', 'fonts/Pretendard-Regular.woff2'],
   ['pretendard/dist/web/static/woff2/Pretendard-SemiBold.woff2', 'fonts/Pretendard-SemiBold.woff2'],

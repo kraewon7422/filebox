@@ -6,3 +6,5 @@ import './pdf.js';
 import './images.js';
 import './privacy.js';
 import './media.js';
+import './tidy.js';
+import './transfer.js';

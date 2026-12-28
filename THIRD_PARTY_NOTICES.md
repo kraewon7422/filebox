@@ -60,3 +60,4 @@ SOFTWARE.
 | libheif-js | LGPL-3.0 | reading iPhone HEIC photos |
 | qpdf-wasm | Apache-2.0 | PDF passwords |
 | ffmpeg.wasm | LGPL-2.1+ | media (v5) |
+| qrcode-generator (Kazuhiko Arase) | MIT | QR code for phone ↔ PC transfer (v8) |

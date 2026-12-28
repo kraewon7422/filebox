@@ -47,7 +47,7 @@ defineOp({
 });
 
 /** Same text output as hwp_fast's to_text / to_markdown (kept in step with hwp-mcp). */
-function docToText(doc, fmt) {
+export function docToText(doc, fmt) {
   if (fmt !== 'md') doc = plainMarks(doc);
   const out = [];
   const cell = t => t.replace(/\|/g, '\\|').replace(/\n/g, '<br>').trim();

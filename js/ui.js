@@ -67,6 +67,9 @@ const ICONS = {
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   gif: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 10H8.5a1.5 1.5 0 0 0-1.5 1.5v1a1.5 1.5 0 0 0 1.5 1.5H10v-2M12.5 10v4M15 14v-4h2.5M15 12h2"/>',
   ocr: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8.5 15l2.5-6 2.5 6M9.3 13h3.4M15.5 9v6"/>',
+  copies: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/><path d="M11.5 14h5"/>',
+  diff: '<path d="M6 3v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 21V9M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M14 18H9.5M9.5 6H14"/>',
+  phone: '<rect x="3" y="5" width="7" height="14" rx="1.5"/><path d="M6 16.5h1"/><rect x="13" y="4" width="8" height="11" rx="1"/><path d="M11 21h12M17 15v6"/><path d="M10.5 9.5h2m-1-1 1 1-1 1"/>',
   redact: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><rect x="8.5" y="11" width="7" height="3" fill="currentColor"/><path d="M8.5 17.5h4"/>',
 };
 export function icon(name, cls = '') {
