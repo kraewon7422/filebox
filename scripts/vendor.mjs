@@ -55,6 +55,9 @@ const FILES = [
   ['@noble/secp256k1/index.js', 'noble/secp256k1.js'],
   ['mediabunny/dist/bundles/mediabunny.min.mjs', 'mediabunny/mediabunny.min.mjs'],
   ['mediabunny/LICENSE', 'mediabunny/LICENSE'],
+  ['@rhwp/core/rhwp.js', 'rhwp/rhwp.js'],
+  ['@rhwp/core/rhwp_bg.wasm', 'rhwp/rhwp_bg.wasm'],
+  ['@rhwp/core/LICENSE', 'rhwp/LICENSE'],
   // fonts
   ['pretendard/dist/web/static/woff2/Pretendard-Regular.woff2', 'fonts/Pretendard-Regular.woff2'],
   ['pretendard/dist/web/static/woff2/Pretendard-SemiBold.woff2', 'fonts/Pretendard-SemiBold.woff2'],
@@ -66,6 +69,9 @@ const FILES = [
   // hanja + CJK symbols (〇 ㉠ ㉡ …) that Pretendard lacks; fetched only when a document needs it
   ['@expo-google-fonts/noto-sans-kr/400Regular/NotoSansKR_400Regular.ttf', 'fonts/NotoSansKR-Regular.ttf'],
   ['@expo-google-fonts/noto-sans-kr/LICENSE_FONT', 'fonts/NotoSansKR-OFL.txt'],
+  ['@expo-google-fonts/noto-sans-kr/700Bold/NotoSansKR_700Bold.ttf', 'fonts/NotoSansKR-Bold.ttf'],
+  ['@kfonts/nanum-myeongjo/src/NanumMyeongjo.ttf', 'fonts/NanumMyeongjo-Regular.ttf'],
+  ['@kfonts/nanum-myeongjo/src/NanumMyeongjoBold.ttf', 'fonts/NanumMyeongjo-Bold.ttf'],
 ];
 
 rmSync(out, { recursive: true, force: true });

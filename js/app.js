@@ -151,6 +151,15 @@ function openOp(op, { keep = null, scroll = true } = {}) {
   );
   form.hidden = false;
   form.onsubmit = e => { e.preventDefault(); runOp(op, selected(), readForm(op)); };
+  // fields that only matter for one choice of another field (param.when = { key: value })
+  const syncWhen = () => {
+    const now = readForm(op);
+    for (const x of op.params) if (x.when) {
+      const el = document.getElementById(`f-${x.key}`)?.closest('label');
+      if (el) el.hidden = !Object.entries(x.when).every(([k, v]) => String(now[k]) === String(v));
+    }
+  };
+  if (op.params.some(x => x.when)) { form.onchange = syncWhen; syncWhen(); } else form.onchange = null;
   renderTools();
   if (scroll) { form.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); form.querySelector('h3').focus({ preventScroll: true }); }
 }
@@ -361,7 +370,7 @@ function about() {
     h('dl.kv',
       h('dt', '처리 위치'), h('dd', '이 기기의 브라우저. 폰 ↔ PC 전송도 파일은 두 기기 사이로 바로 감.'),
       h('dt', '오프라인'), h('dd', '한 번 연 도구는 인터넷 없이 작동.'),
-      h('dt', '큰 엔진'), h('dd', '영상 약 34MB, 글자 인식 약 24MB, HWP 약 13MB, 압축 약 2MB. 쓸 때 처음 한 번만 내려받음.'),
+      h('dt', '큰 엔진'), h('dd', '영상 약 34MB, 글자 인식 약 24MB, HWP 약 30MB(+글꼴 8~20MB), 압축 약 2MB. 쓸 때 처음 한 번만 내려받음.'),
       h('dt', '오픈소스'), h('dd', h('a', { href: 'THIRD_PARTY_NOTICES.md', target: '_blank', rel: 'noopener' }, '쓰는 라이브러리와 라이선스'))),
   );
 }

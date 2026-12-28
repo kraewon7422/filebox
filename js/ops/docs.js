@@ -2,6 +2,7 @@
 // The HWP parser is our own Python module (js/py/hwp_fast.py) running on Pyodide in a worker.
 import { defineOp, all, isExt, checkCancel } from './registry.js';
 import { hwpClient } from '../lib/hwp-client.js';
+import { rhwpToPdf, abortRhwp } from '../lib/rhwp-client.js';
 import { withExt, splitName } from '../core/bytes.js';
 import { readText } from '../ui.js';
 import { plainMarks } from '../core/textpdf.js';
@@ -21,24 +22,58 @@ function noteOf(r, extra = '') {
   return bits.join(' · ') + extra;
 }
 
+/** What the page-layout engine could not draw exactly, said plainly (nothing when everything was drawn). */
+function layoutNote(r) {
+  const s = r.stats || {};
+  const bits = [`총 ${r.pages}쪽 · 원본 쪽 모양`];
+  const sk = Object.values(s.skipped || {}).reduce((a, b) => a + b, 0);
+  const ap = Object.values(s.approx || {}).reduce((a, b) => a + b, 0);
+  if (s.missing) bits.push(`그릴 수 없는 글자 ${s.missing}개`);
+  if (s.skipped?.image) bits.push(`넣지 못한 그림 ${s.skipped.image}개`);
+  if (sk - (s.skipped?.image || 0) > 0) bits.push(`단순하게 그린 효과 ${sk - (s.skipped?.image || 0)}곳`);
+  if (ap) bits.push(`무늬·그러데이션 ${ap}곳은 한 색으로`);
+  return bits.join(' · ');
+}
+
 /** Let the 멈추기 button stop the worker. */
-const wireCancel = ctx => ctx.signal?.addEventListener('abort', () => hwpClient.abort(), { once: true });
+const wireCancel = ctx => ctx.signal?.addEventListener('abort', () => { hwpClient.abort(); abortRhwp(); }, { once: true });
+
+// v9.5: the page-layout engine (rhwp) is the default; the text re-flow stays for picking paper and font size
+const LAYOUT = { key: 'layout', label: '변환 방식', type: 'select', default: 'page', options: [['page', '원본 쪽 모양 그대로'], ['text', '글자만 다시 배치 (종이·글자 크기 선택)']] };
+const onlyText = x => ({ ...x, when: { layout: 'text' } });
 
 defineOp({
   id: 'hwp-to-pdf', group: '문서', icon: 'docpdf', title: 'HWP → PDF',
   desc: '한글 프로그램 없이 PDF로 변환',
   accepts: items => all(items, isHwp),
   suggest: () => true,
-  params: [PAGE, FONT, NUMS, { key: 'includeHeaders', label: '머리말·꼬리말도 넣기', type: 'checkbox', default: false }],
+  params: [LAYOUT, ...[PAGE, FONT, NUMS, { key: 'includeHeaders', label: '머리말·꼬리말도 넣기', type: 'checkbox', default: false }].map(onlyText)],
   async run(items, p, ctx) {
     wireCancel(ctx);
     const out = [];
     for (const [i, it] of items.entries()) {
       checkCancel(ctx.signal);
       const bytes = new Uint8Array(await it.blob.arrayBuffer());
+      checkCancel(ctx.signal);
+      const step = (f, note) => ctx.progress((i + f) / items.length, `${it.name}: ${note}`);
+      let fellBack = '';
+      if (p.layout !== 'text') {
+        try {
+          const r = await rhwpToPdf(bytes.slice(), { title: splitName(it.name).base }, step);
+          checkCancel(ctx.signal);
+          out.push({ name: withExt(it.name, 'pdf'), blob: new Blob([r.bytes], { type: 'application/pdf' }), note: layoutNote(r) });
+          ctx.log(`${it.name} → PDF ${r.pages}쪽 (쪽 모양 엔진)`);
+          continue;
+        } catch (e) {
+          checkCancel(ctx.signal);
+          if (!['RHWP_OPEN', 'RHWP_EMPTY', 'RHWP_RENDER'].includes(e.code)) throw e;
+          fellBack = ' · 쪽 모양 엔진이 못 열어서 글자만 다시 배치';
+          ctx.log(`${it.name}: ${e.message}`);
+        }
+      }
       const r = await hwpClient.toPdf(bytes, { ...p, title: splitName(it.name).base },
         (f, note) => ctx.progress((i + f) / items.length, `${it.name}: ${note}`));
-      const extra = r.meta?.distribution ? ' · 배포용 문서 풀어서 변환' : '';
+      const extra = (r.meta?.distribution ? ' · 배포용 문서 풀어서 변환' : '') + fellBack;
       out.push({ name: withExt(it.name, 'pdf'), blob: new Blob([r.bytes], { type: 'application/pdf' }), note: noteOf(r, extra) });
       ctx.log(`${it.name} → PDF ${r.pages}쪽`);
     }

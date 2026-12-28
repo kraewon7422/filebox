@@ -63,6 +63,11 @@ export function cleanRecipe(r) {
       } else if (p.type === 'select') { if (p.options.some(([o]) => String(o) === String(v))) params[p.key] = String(v); }
       else params[p.key] = String(v).slice(0, 500);
     }
+    // a recipe saved before a choice existed: an option that only matters for one choice means that choice
+    // (v9.5: hwp-to-pdf with a paper size but no "layout" = the text re-flow it always was)
+    const base = stepDefaults(op);
+    for (const p of op.params) if (p.when && Object.hasOwn(given, p.key) && String(params[p.key]) !== String(base[p.key]))
+      for (const [k, v] of Object.entries(p.when)) if (!Object.hasOwn(given, k)) params[k] = v;
     return { op: op.id, params };
   });
   return { name, steps };
@@ -238,13 +243,15 @@ export function openRecipes(env) {
 
     function stepFields(s, si) {
       const op = opById(s.op);
-      return op.params.filter(p => p.type !== 'password').map(p => {
+      const shown = p => !p.when || Object.entries(p.when).every(([k, v]) => String(s.params[k]) === String(v));
+      const drives = key => op.params.some(q => q.when && Object.hasOwn(q.when, key));
+      return op.params.filter(p => p.type !== 'password' && shown(p)).map(p => {
         const id = `rs${si}-${p.key}`;
         const v = s.params[p.key];
         const set = val => { s.params[p.key] = val; dirty = true; };
         const help = p.help ? h('small', p.help) : null;
         let input;
-        if (p.type === 'select') input = h('select', { id, onchange: e => set(e.target.value) }, p.options.map(([o, l]) => h('option', { value: o, selected: String(o) === String(v) }, l)));
+        if (p.type === 'select') input = h('select', { id, onchange: e => { set(e.target.value); if (drives(p.key)) drawSteps(id); } }, p.options.map(([o, l]) => h('option', { value: o, selected: String(o) === String(v) }, l)));
         else if (p.type === 'checkbox') return h('label.field.inline', { for: id }, h('input', { id, type: 'checkbox', checked: !!v, onchange: e => set(e.target.checked) }), h('span', p.label), help);
         else input = h('input', { id, type: p.type === 'number' ? 'number' : 'text', value: v ?? '', min: p.min, max: p.max, step: p.step, autocomplete: 'off',
           oninput: e => set(e.target.value) }); // checked and turned into a number on save; empty = default

@@ -17,6 +17,13 @@ async function answer(page, value) {
   await page.click('#ask button[value=ok]');
 }
 
+/** find and click in one step inside the page: the tool list re-renders right after a selection, and an element
+ *  handle found a moment earlier can already be gone ("Node is detached") */
+async function clickNow(page, sel) {
+  await page.waitForSelector(sel);
+  await page.waitForFunction(q => { const el = document.querySelector(q); if (!el) return false; el.click(); return true; }, {}, sel);
+}
+
 export default async function ({ browser, test, eq, ok }) {
   for (const [w, hgt, dpr, mobile, tag] of [[1440, 900, 1, false, 'desk'], [390, 844, 3, true, 'phone']]) {
     const page = await openApp(browser, { width: w, height: hgt, dpr, mobile });
@@ -84,17 +91,17 @@ export default async function ({ browser, test, eq, ok }) {
     await test(`${tag}: archive browser — repaired names, preview, take out 2`, async () => {
       const id = await idOf(page, 'zip-cp949.zip');
       await page.evaluate(id => window.filebox.select([id]), id);
-      await page.click('.tool[data-op="unpack"]');
-      await page.click('#opForm .btn:not(.primary):not(.ghost)'); // 직접 고르기
+      await clickNow(page, '.tool[data-op="unpack"]');
+      await clickNow(page, '#opForm .btn:not(.primary):not(.ghost)'); // 직접 고르기
       await page.waitForSelector('#sheet[open] .arow');
       eq(await page.$$eval('.arow .abase', els => els.map(e => e.textContent)), ['수행평가.txt', '졸업앨범.txt', '뷁똠.txt']);
       eq(await page.$$eval('.arow .flag.ok', els => els.length), 3);
-      await page.click('.arow:first-child .icon-btn');
+      await clickNow(page, '.arow:first-child .icon-btn');
       await page.waitForFunction(() => document.querySelector('.apreview pre')?.textContent.startsWith('안녕하세요'));
       await shot(page, `v1-${tag}-browser`);
       eq(await overflowScan(page, '#sheet'), [], 'sheet overflow');
-      await page.click('.arow:nth-child(3) input');   // untick 뷁똠
-      await page.click('.afoot .btn.primary');
+      await clickNow(page, '.arow:nth-child(3) input');   // untick 뷁똠
+      await clickNow(page, '.afoot .btn.primary');
       await page.waitForFunction(() => !document.querySelector('#sheet').open);
       const n = await names(page);
       ok(n.includes('수행평가.txt') && n.includes('사진/졸업앨범.txt'), 'taken out');
@@ -102,8 +109,8 @@ export default async function ({ browser, test, eq, ok }) {
     await test(`${tag}: danger zip browser shows reasons`, async () => {
       const id = await idOf(page, 'zip-danger.zip');
       await page.evaluate(id => window.filebox.select([id]), id);
-      await page.click('.tool[data-op="unpack"]');
-      await page.click('#opForm .btn:not(.primary):not(.ghost)');
+      await clickNow(page, '.tool[data-op="unpack"]');
+      await clickNow(page, '#opForm .btn:not(.primary):not(.ghost)');
       await page.waitForSelector('#sheet[open] .arow.danger');
       eq(await page.$$eval('.arow.danger', els => els.length), 3);
       ok(await page.$$eval('.arow .abase', els => els.some(e => e.textContent.includes('⟦U+202E⟧'))), 'bidi made visible');
@@ -111,7 +118,7 @@ export default async function ({ browser, test, eq, ok }) {
       ok(await page.$eval('.risk.danger', e => e.textContent.includes('위험')), 'banner');
       await shot(page, `v1-${tag}-danger`);
       eq(await overflowScan(page, '#sheet'), [], 'sheet overflow');
-      await page.click('#sheet [data-close]');
+      await clickNow(page, '#sheet [data-close]');
     });
     await test(`${tag}: repack with fixed names → UTF-8 zip`, async () => {
       const id = await idOf(page, 'zip-cp949.zip');

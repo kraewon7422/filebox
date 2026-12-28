@@ -54,7 +54,7 @@ SOFTWARE.
 | Pyodide | MPL-2.0 | running the HWP parser (js/py/hwp_fast.py, the author's own code) in the browser |
 | Pretendard | OFL-1.1 | UI font and main PDF font |
 | DejaVu Sans | Bitstream Vera / public-domain style license | math and symbol fallback in PDFs |
-| Noto Sans KR | OFL-1.1 | hanja and CJK symbol fallback in PDFs (〇 ㉠ …), downloaded only when needed |
+| Noto Sans KR (regular, bold) | OFL-1.1 | hanja and CJK symbol fallback in PDFs (〇 ㉠ …) and the sans font for HWP → PDF, downloaded only when needed |
 | tesseract.js 7 + tesseract.js-core 7 | Apache-2.0 | text recognition (OCR) |
 | Tesseract language data kor + eng (4.0.0_best_int, via @tesseract.js-data) | Apache-2.0 | Korean and English OCR models |
 | libheif-js | LGPL-3.0 | reading iPhone HEIC photos |
@@ -64,3 +64,5 @@ SOFTWARE.
 | qrcode-generator (Kazuhiko Arase) | MIT | QR code for phone ↔ PC transfer (v8) |
 | Mediabunny (Vanilagy) | MPL-2.0 | video conversion on the browser's own codecs (v9.2); unmodified file vendor/mediabunny, source https://github.com/Vanilagy/mediabunny |
 | @noble/secp256k1 (Paul Miller) | MIT | Signs the connection messages for transfer without a server (v9) |
+| rhwp / @rhwp/core 0.9.3 (Edward Kim) | MIT (bundled Rust crates MIT / Apache-2.0 / BSD-3-Clause, listed in its notices) | HWP/HWPX page layout for HWP → PDF (v9.5); unmodified files vendor/rhwp, source https://github.com/edwardkim/rhwp. js/core/svgpdf.js ports its equation-glyph table (src/renderer/equation/hancom_glyphs.rs) |
+| Nanum Myeongjo (NAVER, via @kfonts/nanum-myeongjo) | OFL-1.1 | serif font for HWP → PDF (stands in for 함초롬바탕), downloaded only when needed |

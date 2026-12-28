@@ -11,6 +11,7 @@ export function workerClient(url, label) {
       if (!p) return;
       if ('progress' in data) { p.onProgress?.(data.progress, data.note); return; }
       pending.delete(data.id);
+      if (data.restart && !pending.size) { worker?.terminate(); worker = null; } // the engine crashed: start fresh next time
       if (data.ok) p.resolve(data.result);
       else { const e = new Error(data.error); e.code = data.code; p.reject(e); }
     };

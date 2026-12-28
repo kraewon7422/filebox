@@ -64,6 +64,27 @@ export default async function ({ browser, test, eq, ok }) {
       }
     });
 
+    await test(`${tag}: v9.5 the original page layout is the default; paper and size options show only for text re-flow`, async () => {
+      await page.evaluate(id => window.filebox.select([id]), await idOf(page, 'plain.hwp'));
+      await page.click('[data-op="hwp-to-pdf"]');
+      await page.waitForSelector('#f-layout');
+      const vis = () => page.evaluate(() => ['layout', 'pageSize', 'fontSize', 'pageNumbers'].map(k => !document.getElementById(`f-${k}`).closest('label').hidden));
+      eq(await vis(), [true, false, false, false]);
+      await page.select('#f-layout', 'text');
+      eq(await vis(), [true, true, true, true]);
+      await shot(page, `v9-${tag}-hwp-form-text`);
+      eq(await overflowScan(page), [], 'overflow');
+      await page.select('#f-layout', 'page');
+      eq(await vis(), [true, false, false, false]);
+      const [r] = await run(page, 'hwp-to-pdf', [await idOf(page, 'plain.hwp')]);
+      const note = await page.evaluate(() => [...window.filebox.state.items].pop().note);
+      ok(/원본 쪽 모양|original layout/.test(note), note);
+      const reflow = (await run(page, 'hwp-to-pdf', [await idOf(page, 'plain.hwp')], { layout: 'text', pageSize: 'B5' }))[0];
+      const a = await pdfText(r.b64), b2 = await pdfText(reflow.b64);
+      ok(a.pages === 1 && b2.pages === 1 && b2.text.includes('따옴표'), 'both engines');
+      await page.evaluate(() => document.querySelector('#opForm .btn.ghost')?.click());
+    });
+
     await test(`${tag}: hwp → markdown and txt`, async () => {
       const id = await idOf(page, 'plain.hwpx');
       const [md] = await run(page, 'hwp-to-text', [id], { format: 'md' });

@@ -118,4 +118,13 @@ export default async function ({ test, eq, ok, throws }) {
       await throws(() => R.runRecipe({ name: 'x', steps: [{ op: 't-slow' }] }, [fake('a.pdf', 'pdf')], env(), ctrl.signal), /멈췄/);
     } finally { cleanup(); }
   });
+
+  await test('recipes v9.5: an older HWP → PDF step with a paper size keeps meaning the text re-flow; new ones default to page layout', () => {
+    const old = R.cleanRecipe({ name: 'old', steps: [{ op: 'hwp-to-pdf', params: { pageSize: 'B5' } }] });
+    eq([old.steps[0].params.layout, old.steps[0].params.pageSize], ['text', 'B5']);
+    const plain = R.cleanRecipe({ name: 'new', steps: [{ op: 'hwp-to-pdf', params: {} }] });
+    eq(plain.steps[0].params.layout, 'page');
+    const both = R.cleanRecipe({ name: 'both', steps: [{ op: 'hwp-to-pdf', params: { layout: 'page', pageSize: 'B5' } }] });
+    eq(both.steps[0].params.layout, 'page', 'an explicit choice wins');
+  });
 }
