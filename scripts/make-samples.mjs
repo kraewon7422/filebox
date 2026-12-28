@@ -16,6 +16,7 @@ const put = (name, data) => writeFileSync(join(out, name), data);
 const enc = s => new TextEncoder().encode(s);
 
 import { encodeCp949 as cp949 } from '../js/core/names.js';
+import { pathToFileURL } from 'node:url';
 
 const text = enc('안녕하세요 파일상자 테스트입니다.\n'.repeat(50));
 
@@ -418,6 +419,62 @@ console.log('samples written to', out);
     put('tables-none.pdf', await d2.save());
   }
   console.log('table samples: tables-word.pdf tables-drawn.pdf tables-none.pdf');
+
+  // v10 PDF → Word/HWPX: a report written as DOCX by the app's own writer, printed to PDF by LibreOffice.
+  // In its own process: one engine session stalls after this many conversions.
+  {
+    const script = `
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const { writeDocx } = await import(${JSON.stringify(pathToFileURL(join(root, 'js/core/docwrite.js')).href)});
+      const lo = await import('@matbee/libreoffice-converter');
+      const long = '반응 속도는 온도에 따라 달라진다. 이번 실험에서는 같은 양의 시약을 세 가지 온도에서 섞고, 색이 바뀔 때까지 걸린 시간을 쟀다. 각 온도에서 세 번씩 재서 평균을 냈다.';
+      const blocks = [
+        { type: 'p', text: '화학 수행평가 보고서', level: 1 }, { type: 'p', text: '실험 목적', level: 2 }, { type: 'p', text: long },
+        { type: 'p', text: '두 번째 문단은 짧다.' },
+        { type: 'table', rows: [['온도', '첫째', '둘째', '평균'], ['상온', '42', '40', '41'], ['고온', '30', '28', '29']] },
+        { type: 'pagebreak' }, { type: 'p', text: '결론', level: 2 }, { type: 'p', text: '온도가 높을수록 빨랐다.' },
+      ];
+      const fonts = [{ filename: 'NotoSansKR-Regular.ttf', data: readFileSync(${JSON.stringify(join(root, 'vendor/fonts/NotoSansKR-Regular.ttf'))}) },
+        { filename: 'NotoSansKR-Bold.ttf', data: readFileSync(${JSON.stringify(join(root, 'vendor/fonts/NotoSansKR-Bold.ttf'))}) }];
+      const r = await lo.convertDocument(await writeDocx({ blocks }), { inputFormat: 'docx', outputFormat: 'pdf' }, { fonts, wasmPath: ${JSON.stringify(join(root, 'node_modules/@matbee/libreoffice-converter/wasm'))} });
+      writeFileSync(${JSON.stringify(join(out, 'doc-report.pdf'))}, r.data);
+      // a two-column page: numbered sentences, so the reading order can be checked
+      const Z = await import(${JSON.stringify(pathToFileURL(join(root, 'js/core/zip.js')).href)});
+      const para = (a, b) => ({ type: 'p', text: Array.from({ length: b - a + 1 }, (_, i) => '[' + String(a + i).padStart(2, '0') + '] 두 단으로 짠 쪽은 왼쪽 단을 끝까지 읽은 뒤 오른쪽 단으로 넘어간다.').join(' ') });
+      const two = await writeDocx({ blocks: [{ type: 'p', text: '두 단 시험 문서', level: 1 }, para(1, 14), para(15, 26), para(27, 40)] });
+      const blob = new Blob([two]), z = await Z.readZip(blob), files = [];
+      for (const e of z.entries) {
+        let data = await Z.extractEntry(blob, e);
+        if (e.path === 'word/document.xml') data = new TextEncoder().encode(new TextDecoder().decode(data).replace('<w:pgMar', '<w:cols w:num="2" w:space="567"/><w:pgMar'));
+        files.push({ path: e.path, data });
+      }
+      // the title spans both columns in the PDF only if it sits in its own section; a one-section page is fine
+      const r2 = await lo.convertDocument(await Z.writeZip(files), { inputFormat: 'docx', outputFormat: 'pdf' }, { fonts, wasmPath: ${JSON.stringify(join(root, 'node_modules/@matbee/libreoffice-converter/wasm'))} });
+      writeFileSync(${JSON.stringify(join(out, 'doc-2col.pdf'))}, r2.data);
+      process.exit(0);`;
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], timeout: 120000 });
+    console.log('document samples: doc-report.pdf doc-2col.pdf');
+  }
+
+  // v10 HWP → Word: an HWPX with a footnote and a page header (our own writer + two controls put in by hand)
+  {
+    const { writeHwpx } = await import('../js/core/docwrite.js');
+    const Z = await import('../js/core/zip.js');
+    const bytes = await writeHwpx({ blocks: [{ type: 'p', text: '각주가 붙은 문장' }, { type: 'p', text: '둘째 문단' }] });
+    const blob = new Blob([bytes]), z = await Z.readZip(blob), files = [];
+    const sub = t => `<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>${t}</hp:t></hp:run></hp:p></hp:subList>`;
+    for (const e of z.entries) {
+      let data = await Z.extractEntry(blob, e);
+      if (e.path === 'Contents/section0.xml') {
+        let x = new TextDecoder().decode(data);
+        x = x.replace('<hp:t>각주가 붙은 문장</hp:t>', `<hp:ctrl><hp:header id="1" applyPageType="BOTH">${sub('시험 머리말')}</hp:header></hp:ctrl><hp:t>각주가 붙은 문장</hp:t><hp:ctrl><hp:footNote number="1" suffixChar="41" instId="1">${sub('각주 내용입니다.')}</hp:footNote></hp:ctrl>`);
+        data = new TextEncoder().encode(x);
+      }
+      files.push({ path: e.path, data, store: e.path === 'mimetype' });
+    }
+    put('notes.hwpx', await Z.writeZip(files));
+    console.log('HWPX sample: notes.hwpx');
+  }
   // Korean CSV as old Excel saves it (CP949), for "표 형식 바꾸기"
   put('office-cp949.csv', cp949('이름,점수\r\n가람,88\r\n나래,95\r\n'));
 }

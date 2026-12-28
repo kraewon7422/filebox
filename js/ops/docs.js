@@ -6,6 +6,7 @@ import { rhwpToPdf, abortRhwp } from '../lib/rhwp-client.js';
 import { withExt, splitName } from '../core/bytes.js';
 import { readText } from '../ui.js';
 import { plainMarks } from '../core/textpdf.js';
+import { t } from '../i18n.js';
 
 const isHwp = it => (it.det?.ext === 'hwp' && it.det.detail !== 'hwp3') || it.det?.ext === 'hwpx';
 
@@ -127,6 +128,43 @@ defineOp({
       if (!p.headers) doc.headers = [];
       const text = docToText(doc, p.format);
       out.push({ name: withExt(it.name, p.format), blob: new Blob([text], { type: 'text/plain;charset=utf-8' }), note: `${text.length.toLocaleString()}자` });
+    }
+    return out;
+  },
+});
+
+/* ── v10: HWP/HWPX → Word (.docx) or HWPX, text and tables ── */
+defineOp({
+  id: 'hwp-to-word', group: '문서', icon: 'text', title: 'HWP → Word',
+  desc: 'DOCX나 HWPX로. 글자와 표를 옮김',
+  accepts: items => all(items, isHwp),
+  params: [
+    { key: 'format', label: '형식', type: 'select', default: 'docx', options: [['docx', 'Word (.docx)'], ['hwpx', '한글 HWPX (.hwpx)']], help: '글꼴, 그림, 쪽 모양은 옮기지 않아요' },
+    { key: 'headers', label: '머리말·꼬리말도 넣기', type: 'checkbox', default: false },
+  ],
+  async run(items, p, ctx) {
+    wireCancel(ctx);
+    const D = await import('../core/docwrite.js');
+    const out = [];
+    for (const [i, it] of items.entries()) {
+      checkCancel(ctx.signal);
+      const doc = await hwpClient.parse(new Uint8Array(await it.blob.arrayBuffer()),
+        (f, note) => ctx.progress((i + f) / items.length, `${it.name}: ${note}`));
+      const plain = plainMarks(doc); // footnote marks [^1] → [1]; the notes themselves go at the end
+      const blocks = [
+        ...(p.headers ? (doc.headers || []).map(h => ({ type: 'p', text: h })) : []),
+        ...plain.blocks.map(b => (b.type === 'table' ? { type: 'table', rows: b.cells } : { type: 'p', text: b.text })).filter(b => b.type === 'p' || b.rows?.length),
+        ...(doc.footnotes || []).map((f, k) => ({ type: 'p', text: `[${k + 1}] ${f}` })),
+      ];
+      if (!blocks.length) throw new Error(t('{0}: 옮길 글자가 없어요.', { 0: it.name }));
+      const model = { title: splitName(it.name).stem, blocks };
+      const bytes = p.format === 'hwpx' ? await D.writeHwpx(model) : await D.writeDocx(model);
+      const same = p.format === 'hwpx' && it.det?.ext === 'hwpx';
+      out.push({
+        name: same ? `${splitName(it.name).stem}${t('_변환')}.hwpx` : withExt(it.name, p.format),
+        blob: new Blob([bytes], { type: p.format === 'hwpx' ? 'application/hwp+zip' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }),
+        note: t('문단 {0}개 · 표 {1}개', { 0: blocks.filter(b => b.type === 'p').length, 1: blocks.filter(b => b.type === 'table').length }),
+      });
     }
     return out;
   },

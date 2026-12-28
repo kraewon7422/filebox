@@ -616,6 +616,58 @@ defineOp({
   },
 });
 
+/* ── v10: PDF → Word (.docx) or HWPX: paragraphs, headings and tables rebuilt from the page ── */
+defineOp({
+  id: 'pdf-to-word', group: 'PDF', icon: 'text', title: 'PDF → Word, 한글',
+  desc: 'DOCX나 HWPX로. 고칠 수 있는 문서로',
+  accepts: items => all(items, isPdf),
+  params: [
+    { key: 'format', label: '형식', type: 'select', default: 'docx', options: [['docx', 'Word (.docx)'], ['hwpx', '한글 HWPX (.hwpx)']], help: '문단, 제목, 표를 다시 만들어요. 그림과 글꼴은 옮기지 않아요' },
+    { key: 'pages', label: '쪽 범위', type: 'text', default: '', help: '비우면 전체. 예: 1-3, 5' },
+    { key: 'breaks', label: '쪽 나눔 그대로', type: 'checkbox', default: true },
+  ],
+  async run(items, p, ctx) {
+    const J = await lazy.pdfjs();
+    const PD = await import('../core/pdfdoc.js');
+    const D = await import('../core/docwrite.js');
+    const out = [];
+    for (const it of items) {
+      const doc = await J.openPdf(await bytesOf(it));
+      const pages = [];
+      try {
+        const list = p.pages?.trim() ? P.parsePages(p.pages, doc.numPages).map(i => i + 1) : Array.from({ length: doc.numPages }, (_, i) => i + 1);
+        for (const [k, n] of list.entries()) {
+          checkCancel(ctx.signal);
+          ctx.progress(k / list.length, `${it.name}: ${n}/${doc.numPages}쪽`);
+          pages.push({ ...await J.pageWordsAndLines(doc, n), page: n });
+        }
+      } finally { J.closePdf(doc); }
+      if (!pages.some(pg => pg.words.length)) {
+        ctx.log(t('{0}: 글자가 없어요. 스캔한 PDF라면 먼저 글자 인식(OCR)을 해 주세요.', { 0: it.name }), 'warn');
+        continue;
+      }
+      const empty = pages.filter(pg => !pg.words.length).map(pg => pg.page);
+      if (empty.length) ctx.log(t('{0}: 글자가 없는 쪽은 빠졌어요 ({1}쪽). 그림만 있는 쪽이면 먼저 글자 인식(OCR)을 해 주세요.', { 0: it.name, 1: empty.join(', ') }), 'warn');
+      const body = PD.bodySize(pages);
+      const blocks = [];
+      pages.forEach((pg, i) => {
+        const b = PD.pageBlocks(pg, body);
+        if (i && p.breaks && b.length) blocks.push({ type: 'pagebreak' });
+        blocks.push(...b);
+      });
+      const model = { title: splitName(it.name).stem, blocks };
+      const bytes = p.format === 'hwpx' ? await D.writeHwpx(model) : await D.writeDocx(model);
+      out.push({
+        name: withExt(it.name, p.format),
+        blob: new Blob([bytes], { type: p.format === 'hwpx' ? 'application/hwp+zip' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }),
+        note: t('{0}쪽 · 문단 {1}개 · 표 {2}개', { 0: pages.length, 1: blocks.filter(b => b.type === 'p').length, 2: blocks.filter(b => b.type === 'table').length }),
+      });
+    }
+    if (!out.length) throw new Error(t('글자가 있는 PDF가 없어요. 스캔한 PDF라면 먼저 글자 인식(OCR)을 해 주세요.'));
+    return out;
+  },
+});
+
 /* ── v10: tables in a PDF → Excel or CSV ── */
 defineOp({
   id: 'pdf-tables', group: 'PDF', icon: 'table', title: 'PDF 표 → 엑셀',

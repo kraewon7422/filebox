@@ -215,7 +215,7 @@ export async function writeZip(files) {
   // v9.3: compress several files at once, and do not spend time on data that will not get smaller
   const bodies = new Array(files.length), crcs = new Array(files.length);
   // in the browser: CRC + deflate of files up to 64 MB in a few workers (each gets a copy, so big files stay here)
-  const toPool = poolAvailable() && files.length > 1 ? files.map((f, i) => i).filter(i => files[i].data.length <= 64 * 2 ** 20) : [];
+  const toPool = poolAvailable() && files.length > 1 ? files.map((f, i) => i).filter(i => !files[i].store && files[i].data.length <= 64 * 2 ** 20) : []; // "store" files stay as they are
   if (toPool.length) {
     try { (await deflateFiles(toPool.map(i => files[i]))).forEach((o, k) => { bodies[toPool[k]] = o.body; crcs[toPool[k]] = o.crc; }); }
     catch (err) { if (!(err instanceof WorkerLost)) throw err; bodies.fill(undefined); crcs.fill(undefined); } // a worker died: all on the page

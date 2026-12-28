@@ -12,6 +12,7 @@ const HANGUL = /[가-힣]/;
 export const INTERNAL = new Set([
   '□- 0123456789주석', '파일상자 (filebox)', '파일상자 HWP→PDF', '주석',
   '한글', // the language-switch button label stays Korean in both languages
+  '함초롬돋움', '바탕글', '맑은 고딕', // font and style names written inside HWPX/DOCX files
 ]);
 
 function files(dir) {

@@ -1,0 +1,126 @@
+// v10: DOCX/HWPX writers and PDF page → document blocks.
+// a small well-formedness check: tags balance, attributes quoted, no bare & or <
+function wellFormed(xml) {
+  const body = xml.replace(/^<\?xml[^?]*\?>/, '');
+  if (/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-f]+;)/i.test(body)) return false;
+  const stack = [];
+  for (const m of body.matchAll(/<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+="[^"<]*")*)\s*(\/?)>|<|>/g)) {
+    if (!m[2]) return false; // a stray < or > that is not part of a tag
+    if (m[1]) { if (stack.pop() !== m[2]) return false; } else if (!m[4]) stack.push(m[2]);
+  }
+  return stack.length === 0;
+}
+export default async function ({ test, eq, ok }) {
+  const D = await import('../js/core/docwrite.js');
+  const PD = await import('../js/core/pdfdoc.js');
+  const Z = await import('../js/core/zip.js');
+  const model = { title: '제목 <1>', blocks: [
+    { type: 'p', text: '보고서', level: 1 }, { type: 'p', text: '가운데', align: 'center' },
+    { type: 'p', text: 'A & B <c> "d"\n둘째 줄' }, { type: 'table', rows: [['가', '나'], ['1']] }, { type: 'pagebreak' }, { type: 'p', text: '끝', bold: true }] };
+  const files = async bytes => {
+    const blob = new Blob([bytes]), z = await Z.readZip(blob);
+    const out = {};
+    for (const e of z.entries) out[e.path] = new TextDecoder().decode(await Z.extractEntry(blob, e));
+    return { out, z };
+  };
+
+  await test('docx: every part is well-formed XML; text, break, table and page break are there', async () => {
+    const { out } = await files(await D.writeDocx(model));
+    for (const [p, x] of Object.entries(out)) ok(wellFormed(x), `${p} is not well-formed`);
+    const doc = out['word/document.xml'];
+    ok(doc.includes('A &amp; B &lt;c&gt; &quot;d&quot;</w:t></w:r><w:r><w:br/><w:t xml:space="preserve">둘째 줄'), 'escaped text with a line break');
+    ok(doc.includes('<w:pStyle w:val="Heading1"/>') && doc.includes('<w:jc w:val="center"/>') && doc.includes('<w:br w:type="page"/>'), 'heading, centre, page break');
+    eq((doc.match(/<w:tc>/g) || []).length, 4, 'short row padded to 2 cells');
+  });
+
+  await test('hwpx: mimetype first and stored; parts well-formed; section has the text, table and a page break', async () => {
+    const { out, z } = await files(await D.writeHwpx(model));
+    eq(z.entries[0].path, 'mimetype');
+    eq(out.mimetype, 'application/hwp+zip');
+    for (const [p, x] of Object.entries(out)) if (p.endsWith('.xml') || p.endsWith('.hpf')) ok(wellFormed(x), `${p} is not well-formed`);
+    const sec = out['Contents/section0.xml'];
+    ok(sec.includes('<hp:secPr') && sec.indexOf('<hp:secPr') < sec.indexOf('보고서'), 'page setup in the first paragraph');
+    ok(sec.includes('A &amp; B &lt;c&gt; &quot;d&quot;<hp:lineBreak/>둘째 줄'), 'escaped text with a line break');
+    ok(sec.includes('rowCnt="2" colCnt="2"') && (sec.match(/<hp:tc /g) || []).length === 4, 'table 2×2');
+    ok(/pageBreak="1"[^>]*>(?:(?!<\/hp:p>).)*끝/.test(sec), 'page break before the last paragraph');
+  });
+
+  // words on a page: 10 pt body lines 14 pt apart, 6 pt per letter
+  const W = (s, x, y, h = 10) => ({ s, x0: x, x1: x + 6 * [...s].length * h / 10, y0: y, y1: y + h });
+  await test('pdfdoc: wrapped lines join; short last line ends the paragraph; heading and centred line; page number dropped', () => {
+    const words = [
+      W('큰제목', 72, 60, 18),
+      W('가운데', 280, 90),
+      W('첫째줄이오른쪽끝까지간다첫째줄이오른쪽끝까지간다첫째줄이오른쪽끝까지간다첫째줄이오른', 72, 120), // to x = 72 + 6*48
+      W('짧은끝줄', 72, 134),
+      W('새문단', 72, 160),
+      W('3', 295, 810),
+    ];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    eq(b.map(x => [x.level || 0, x.align || '', x.text]), [[1, '', '큰제목'], [0, 'center', '가운데'], [0, '', `${words[2].s} 짧은끝줄`], [0, '', '새문단']]);
+  });
+
+  await test('pdfdoc: a table sits between paragraphs in page order', () => {
+    const H = (y, x0, x1) => ({ x0, x1, y0: y - 0.5, y1: y + 0.5 }), V = (x, y0, y1) => ({ x0: x - 0.5, x1: x + 0.5, y0, y1 });
+    const words = [W('위', 72, 80), W('가', 105, 105), W('나', 205, 105), W('1', 105, 125), W('2', 205, 125), W('아래', 72, 170)];
+    const segs = [H(100, 100, 300), H(120, 100, 300), H(140, 100, 300), V(100, 100, 140), V(200, 100, 140), V(300, 100, 140)];
+    const b = PD.pageBlocks({ words, segs, width: 595, height: 842 });
+    eq(b.map(x => x.type === 'table' ? x.rows : x.text), ['위', [['가', '나'], ['1', '2']], '아래']);
+  });
+
+  // a page of prose: lines of `n` words each `ww` wide with 3 pt gaps, from x, starting at y, `pitch` apart
+  const prose = (x, y, rows, { pitch = 14, n = 6, ww = 30, last = 2, tag = 'w' } = {}) => {
+    const out = [];
+    for (let r = 0; r < rows; r++) for (let i = 0; i < (r === rows - 1 ? last : n); i++) out.push({ s: `${tag}${r}_${i}`, x0: x + i * (ww + 3), x1: x + i * (ww + 3) + ww, y0: y + r * pitch, y1: y + r * pitch + 10 });
+    return out;
+  };
+  await test('pdfdoc: two columns are read left then right, and are not taken for a table', () => {
+    const words = [W('두단제목', 250, 50, 18), ...prose(72, 100, 10, { tag: 'L' }), ...prose(310, 100, 10, { tag: 'R' })];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    ok(!b.some(x => x.type === 'table'), 'no table: ' + JSON.stringify(b.map(x => x.type)));
+    eq(b.length, 3, JSON.stringify(b.map(x => (x.text || '').slice(0, 20))));
+    eq(b[0].text, '두단제목');
+    ok(b[1].text.startsWith('L0_0') && b[1].text.endsWith('L9_1') && !b[1].text.includes('R'), 'left column is one paragraph');
+    ok(b[2].text.startsWith('R0_0') && b[2].text.endsWith('R9_1'), 'right column after it');
+  });
+  await test('pdfdoc: a paragraph goes on from the left column foot to the right column top', () => {
+    const left = prose(72, 100, 10, { tag: 'L', last: 6 }); // the left column ends on a full line
+    const words = [...left, ...prose(310, 100, 10, { tag: 'R' })];
+    const b = PD.pageBlocks({ words, segs: [], width: 595, height: 842 });
+    eq(b.length, 1, JSON.stringify(b.map(x => (x.text || '').slice(0, 12))));
+    ok(b[0].text.includes('L9_5 R0_0'), 'joined across the columns');
+  });
+  await test('pdfdoc: double-spaced lines still join; a one-column table with gaps is still a table', () => {
+    const b = PD.pageBlocks({ words: prose(72, 100, 6, { pitch: 24 }), segs: [], width: 595, height: 842 });
+    eq(b.length, 1, 'double spacing → one paragraph');
+    const cells = [];
+    for (let r = 0; r < 5; r++) for (const [c, x] of [[0, 72], [1, 250], [2, 420]]) cells.push(W(`c${r}${c}`, x, 100 + r * 16));
+    const t = PD.pageBlocks({ words: cells, segs: [], width: 595, height: 842 });
+    eq(t.map(x => x.type), ['table']);
+  });
+  await test('pdfdoc: line joins (hyphens, CJK) and page numbers', () => {
+    eq(PD.joinLines('an exam-', 'ple'), 'an example');
+    eq(PD.joinLines('COVID-', '19'), 'COVID-19');
+    eq(PD.joinLines('K-', 'POP'), 'K-POP');
+    eq(PD.joinLines('東京の', '天気'), '東京の天気');
+    eq(PD.joinLines('반응 속도는', '온도에'), '반응 속도는 온도에');
+    for (const s of ['3', '- 12 -', 'iv', 'XIV', '3 / 10', '5쪽']) ok(PD.isPageNumber(s), s);
+    for (const s of ['Civil', 'ill', 'civic', 'Vivid', '2024년']) ok(!PD.isPageNumber(s), s);
+  });
+  await test('writers: centred heading in HWPX, tabs, very wide tables cut to 63 columns', async () => {
+    const wide = [Array.from({ length: 70 }, (_, i) => `h${i}`), Array.from({ length: 70 }, (_, i) => `${i}`)];
+    const m = { blocks: [{ type: 'p', text: '가운데 제목', level: 1, align: 'center' }, { type: 'p', text: '이름\t값' }, { type: 'table', rows: wide }] };
+    const hx = (await files(await D.writeHwpx(m))).out;
+    const sec = hx['Contents/section0.xml'], head = hx['Contents/header.xml'];
+    ok(/<hh:paraPr id="5"[^>]*>.*?<hh:align horizontal="CENTER"[^>]*>.*?keepWithNext="1"/.test(head), 'paraPr 5 = centred heading');
+    ok(/paraPrIDRef="5"[^>]*>(?:(?!<\/hp:p>).)*가운데 제목/.test(sec), 'centred heading uses it');
+    ok(sec.includes('이름<hp:tab width="4000" leader="0" type="1"/>값'), 'HWPX tab');
+    eq((sec.match(/<hp:tbl /g) || []).length, 2, 'two table pieces');
+    ok(sec.includes('colCnt="63"') && sec.includes('colCnt="7"'), '63 + 7 columns');
+    for (const [p, x] of Object.entries(hx)) if (p.endsWith('.xml')) ok(wellFormed(x), p);
+    const doc = (await files(await D.writeDocx(m)))['out']['word/document.xml'];
+    ok(doc.includes('이름</w:t><w:tab/><w:t xml:space="preserve">값'), 'DOCX tab');
+    eq((doc.match(/<w:tbl>/g) || []).length, 2, 'two Word tables');
+    ok(wellFormed(doc), 'document.xml');
+  });
+}
