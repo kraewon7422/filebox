@@ -31,7 +31,8 @@ const QUALITY = { high: 'QUALITY_HIGH', normal: 'QUALITY_MEDIUM', small: 'QUALIT
  * Convert a video Blob. opts: { format: 'mp4'|'webm', height: 0|1080|720|…, quality: 'high'|'normal'|'small',
  * mute, onProgress(0..1), signal }. → { blob, codec, width, height, duration } | null (use ffmpeg instead).
  */
-export async function convertVideo(blob, { format = 'mp4', height = 0, quality = 'normal', mute = false, onProgress, signal } = {}) {
+export async function convertVideo(blob, opts = {}) {
+  const { format = 'mp4', height = 0, quality = 'normal', mute = false, onProgress, signal } = opts;
   lastReason = null;
   if (!hasWebCodecs()) return no('no WebCodecs');
   const M = await lazy();
@@ -85,3 +86,4 @@ export async function convertVideo(blob, { format = 'mp4', height = 0, quality =
     input.dispose?.();
   }
 }
+

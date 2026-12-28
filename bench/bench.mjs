@@ -29,7 +29,8 @@ const ff = args => {
   return { seconds: (performance.now() - t) / 1000, log: r.stderr };
 };
 const videoSsim = (ref, test, height) => {
-  const { log } = ff(['-i', test, '-i', ref, '-lavfi', `[1:v]scale=-2:${height}:flags=bicubic[r];[0:v][r]ssim`, '-f', 'null', '-']);
+  // in_range=auto: a full-range (pc) output is brought to the usual range first, as a player does
+  const { log } = ff(['-i', test, '-i', ref, '-lavfi', `[0:v]scale=in_range=auto:out_range=tv,format=yuv420p[t];[1:v]scale=-2:${height}:flags=bicubic[r];[t][r]ssim`, '-f', 'null', '-']);
   return +(/All:([\d.]+)/.exec(log)?.[1] ?? NaN);
 };
 const sz = p => statSync(p).size;
@@ -131,6 +132,9 @@ const SECTIONS = {
     r.to720 = { filebox: a.ms / 1000, fileboxMB: MB(sz(out)), fileboxSsim: videoSsim(src, out, 720) };
     const n = ff(['-i', src, '-map', '0:V:0', '-map', '0:a:0', '-vf', 'scale=-2:720', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', join(OUTD, 'native-720.mp4')]);
     Object.assign(r.to720, { native: n.seconds, nativeMB: MB(sz(join(OUTD, 'native-720.mp4'))), nativeSsim: videoSsim(src, join(OUTD, 'native-720.mp4'), 720) });
+    a = await run(page, 'video-convert', [id], { format: 'mp4', height: '720', quality: 'high', mute: false });
+    out = await save(page, a.outs[0].id, join(OUTD, 'fb-720-high.mp4'));
+    r.to720high = { filebox: a.ms / 1000, fileboxMB: MB(sz(out)), fileboxSsim: videoSsim(src, out, 720) };
     a = await run(page, 'audio-extract', [id], { format: 'mp3', kbps: '192' });
     r.mp3 = { filebox: a.ms / 1000, native: ff(['-i', src, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', join(OUTD, 'native.mp3')]).seconds };
     a = await run(page, 'make-gif', [id], { start: '5', length: 4, width: '480', fps: '12' });

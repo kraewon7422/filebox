@@ -973,4 +973,7 @@ export default {
   "오픈소스": "Open source",
   "쓰는 라이브러리와 라이선스": "Libraries used and their licenses",
   "PC를 찾지 못했어요. PC 화면에 QR이 열려 있는지 보고 다시 찍으세요.": "Could not find the PC. Check that the QR code is still open on the PC and scan it again.",
+  "높게 (가장 좋은 화질, 느림)": "High (best quality, slower)",
+  "보통 (빠름)": "Normal (fast)",
+  "작게 (빠름, 파일 작음)": "Small (fast, smaller file)",
 };

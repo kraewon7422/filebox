@@ -101,14 +101,15 @@ defineOp({
   params: [
     { key: 'format', label: '형식', type: 'select', default: 'mp4', options: [['mp4', 'MP4 (H.264, 어디서나 재생)'], ['webm', 'WebM (VP8)']] },
     { key: 'height', label: '화면 크기', type: 'select', default: '0', options: [['0', '그대로'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']], help: '원본보다 크게 만들지는 않음' },
-    { key: 'quality', label: '화질', type: 'select', default: 'normal', options: [['high', '높게 (파일 큼)'], ['normal', '보통'], ['small', '작게 (파일 작음)']] },
+    { key: 'quality', label: '화질', type: 'select', default: 'normal', options: [['high', '높게 (가장 좋은 화질, 느림)'], ['normal', '보통 (빠름)'], ['small', '작게 (빠름, 파일 작음)']] },
     { key: 'mute', label: '소리 빼기', type: 'checkbox', default: false },
   ],
   async run(items, params, ctx) {
     const outs = [];
     for (const it of items) {
       // v9.2: the browser's own (often hardware) codecs first; ffmpeg.wasm when they can not do this file
-      if (engines.webcodecs) {
+      // 'high' = x264 (the best quality per byte, as desktop ffmpeg) even though it is slower
+      if (engines.webcodecs && params.quality !== 'high') {
         const label = t('{0}: 변환 중', { 0: it.name });
         ctx.progress(0, label);
         const W = await lazyFast();
@@ -120,7 +121,7 @@ defineOp({
           continue;
         }
       }
-      engines.last = engines.webcodecs ? `ffmpeg (${(await lazyFast()).lastReason})` : 'ffmpeg';
+      engines.last = !engines.webcodecs ? 'ffmpeg' : params.quality === 'high' ? 'ffmpeg (high quality)' : `ffmpeg (${(await lazyFast()).lastReason})`;
       outs.push(await convert(it, ctx, (info, F) => {
         if (!info.video) throw F.userError(t('{0}: 영상을 찾지 못했어요.', { 0: it.name }));
         const crf = CRF[params.format][params.quality] ?? CRF[params.format].normal;

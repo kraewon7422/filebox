@@ -1,4 +1,22 @@
 {
- "at": "2026-12-28T16:16:59.600Z",
- "error": "영상이나 소리로 읽을 수 없는 파일이에요.\nuserError (http://localhost:8790/js/lib/ffmpeg.js:96:47)"
+ "at": "2026-12-28T17:23:25.995Z",
+ "coldStart": 0.4561000000014901,
+ "durationS": 30,
+ "to720": {
+  "filebox": 43.85690000000596,
+  "fileboxMB": 4.31,
+  "fileboxSsim": 0.991904,
+  "native": 2.1441099000000032,
+  "nativeMB": 4.64,
+  "nativeSsim": 0.991914
+ },
+ "mp3": {
+  "filebox": 0.3318999999985099,
+  "native": 0.16505400000000373
+ },
+ "gif": {
+  "filebox": 3.012,
+  "fileboxMB": 0.68,
+  "native": 0.5309061000000002
+ }
 }
