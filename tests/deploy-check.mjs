@@ -62,6 +62,10 @@ try {
   // offline worker under the sub-folder
   const sw = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return r.scope; });
   check(sw === base, `service worker scope ${sw}`);
+  // v10: this static server sends no COOP/COEP (like GitHub Pages); the service worker adds them, and the app reloads
+  // once when it takes over (empty workbench). After that the page must be cross-origin isolated.
+  await page.waitForFunction(() => self.crossOriginIsolated && !!window.filebox, { timeout: 30000 }).catch(() => {});
+  check(await page.evaluate(() => self.crossOriginIsolated), 'cross-origin isolated by the service worker (Office engine)');
 
   const upload = async files => {
     const input = await page.$('#file');
@@ -89,6 +93,9 @@ try {
     const pdf = await run('hwp-to-pdf', [await idOf(hwpName)]);
     check(pdf.length === 1 && pdf[0].size > 1000, `HWP engine (Pyodide): ${pdf[0]?.name} ${pdf[0]?.size} B`);
   }
+  await upload(['office.docx']);
+  const office = await run('office-to-pdf', [await idOf('office.docx')]).catch(e => String(e));
+  check(Array.isArray(office) && office[0]?.size > 1000, `Office engine (LibreOffice): ${Array.isArray(office) ? `${office[0].name} ${office[0].size} B` : office}`);
   const ocr = await run('ocr', [await idOf('img.jpg')], { output: 'txt' }).catch(e => String(e));
   check(Array.isArray(ocr), `OCR engine (tesseract): ${Array.isArray(ocr) ? 'ok' : ocr}`);
 

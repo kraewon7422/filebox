@@ -288,11 +288,13 @@ export function createShareServer({ root = ROOT, limits = LIMITS, log = () => {}
     if (clean === 'index.html') {
       // the page says it came from this server, so the app asks /api/info only here (on a plain host it would 404)
       const page = Buffer.from(readFileSync(full, 'utf8').replace('<head>', '<head>\n<meta name="filebox-share" content="1">'));
-      res.writeHead(200, { 'content-type': MIME['.html'], 'content-length': page.length, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+      // cross-origin isolated, like the service worker serves it (the Office engine needs it)
+      res.writeHead(200, { 'content-type': MIME['.html'], 'content-length': page.length, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' });
       res.end(req.method === 'HEAD' ? undefined : page);
       return;
     }
-    res.writeHead(200, { 'content-type': MIME[extname(full).toLowerCase()] || 'application/octet-stream', 'content-length': st.size, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+    // every file, not only the page: an isolated page starts a worker only if the worker script carries COEP too
+    res.writeHead(200, { 'content-type': MIME[extname(full).toLowerCase()] || 'application/octet-stream', 'content-length': st.size, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' });
     if (req.method === 'HEAD') { res.end(); return; }
     // pipeline closes the file if the browser goes away, and a read error ends the reply instead of the server
     pipeline(createReadStream(full), res, () => {});

@@ -47,6 +47,7 @@ const ICONS = {
   rename: '<path d="M4 7V5h11v2M9.5 5v14M7 19h5"/><path d="M15 13l4 4M19 13l-4 4"/>',
   docpdf: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6m-2-2 2 2-2 2"/>',
   text: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 15h6M9 18h4"/>',
+  table: '<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M3.5 9.5h17M3.5 14h17M9 5v14"/>',
   convert: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
   eraser: '<path d="M7 21h13"/><path d="M5.5 15.5 15 6l4 4-9.5 9.5H8z"/><path d="M10 11l4 4"/>',
   shrink: '<path d="M4 14h6v6M20 10h-6V4"/><path d="M14 10l7-7M3 21l7-7"/>',

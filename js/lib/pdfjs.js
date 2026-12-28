@@ -129,3 +129,74 @@ export async function pageTextSegments(doc, n) {
   return { text, segs };
 }
 
+
+/**
+ * v10: words and drawn straight lines of page n, in points with a top-left origin, for finding tables.
+ * → { words: [{ s, x0, y0, x1, y1 }], segs: [{ x0, y0, x1, y1 }], width, height }
+ * Lines come from the page's drawing operations: each straight piece of a path (stroked rules), and every
+ * thin filled box (rules drawn as filled rectangles, as many programs do). Rotated text is left out.
+ */
+export async function pageWordsAndLines(doc, n) {
+  const m = await pdfjs();
+  const { splitItem } = await import('../core/tables.js');
+  const page = await doc.getPage(n);
+  const vp = page.getViewport({ scale: 1 });
+  const words = [];
+  const tc = await page.getTextContent();
+  for (const it of tc.items) {
+    if (!it.str || !it.str.trim()) continue;
+    const tx = m.Util.transform(vp.transform, it.transform);
+    if (Math.abs(tx[1]) > 0.01 * Math.abs(tx[0]) || Math.abs(tx[2]) > 0.01 * Math.abs(tx[3])) continue; // rotated
+    const fh = Math.hypot(tx[2], tx[3]) || it.height || 10;
+    const w = (it.width || 0) * vp.scale || fh * 0.6 * it.str.length;
+    words.push(...splitItem(it.str, tx[4], tx[5] - fh * 0.85, tx[4] + w, tx[5] + fh * 0.15));
+  }
+  const ops = await page.getOperatorList();
+  const O = m.OPS;
+  const segs = [];
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const stack = [];
+  // own point transform: Util.applyTransform's signature changed between pdf.js versions
+  const ap = (x, y, t) => [x * t[0] + y * t[2] + t[4], x * t[1] + y * t[3] + t[5]];
+  const map = (x, y) => { const q = ap(x, y, ctm); return ap(q[0], q[1], vp.transform); };
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i], args = ops.argsArray[i];
+    if (fn === O.save) stack.push(ctm);
+    else if (fn === O.restore) ctm = stack.pop() || ctm;
+    else if (fn === O.transform) ctm = m.Util.transform(ctm, args);
+    // a form (a drawing used inside the page) has its own matrix; text extraction applies it, so must we
+    else if (fn === O.paintFormXObjectBegin) { stack.push(ctm); if (Array.isArray(args?.[0]) || ArrayBuffer.isView(args?.[0])) ctm = m.Util.transform(ctm, [...args[0]]); }
+    else if (fn === O.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+    else if (fn === O.constructPath) {
+      const [op, data] = args;
+      const d = data?.[0];
+      if (!d || ![O.stroke, O.closeStroke, O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke].includes(op)) continue;
+      const filled = op !== O.stroke && op !== O.closeStroke;
+      // walk the path: straight pieces, and each sub-path's box
+      let start = null, cur = null, sub = [];
+      const endSub = () => {
+        if (filled && sub.length > 1) {
+          const xs = sub.map(p => p[0]), ys = sub.map(p => p[1]);
+          const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+          if (box.x1 - box.x0 <= 3 || box.y1 - box.y0 <= 3) segs.push(box);
+          else if (op === O.fillStroke || op === O.eoFillStroke || op === O.closeFillStroke || op === O.closeEOFillStroke) {
+            sub.forEach((p, k) => { const q = sub[(k + 1) % sub.length]; segs.push({ x0: p[0], y0: p[1], x1: q[0], y1: q[1] }); });
+          }
+        }
+        sub = [];
+      };
+      for (let k = 0; k < d.length;) {
+        const code = d[k++];
+        if (code === 0) { endSub(); cur = start = map(d[k++], d[k++]); sub.push(cur); }
+        else if (code === 1) { const p = map(d[k++], d[k++]); if (!filled && cur) segs.push({ x0: cur[0], y0: cur[1], x1: p[0], y1: p[1] }); cur = p; sub.push(p); }
+        else if (code === 2) { k += 4; cur = map(d[k++], d[k++]); sub.push(cur); }
+        else if (code === 3) { k += 2; cur = map(d[k++], d[k++]); sub.push(cur); }
+        else if (code === 4) { if (!filled && cur && start) segs.push({ x0: cur[0], y0: cur[1], x1: start[0], y1: start[1] }); cur = start; }
+        else break; // unknown code: stop reading this path
+      }
+      endSub();
+    }
+  }
+  page.cleanup();
+  return { words, segs, width: vp.width, height: vp.height };
+}

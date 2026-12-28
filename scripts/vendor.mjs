@@ -2,6 +2,7 @@
 // vendor/ is generated (gitignored): run `npm install` then `npm run vendor`.
 import { cpSync, mkdirSync, rmSync, existsSync, statSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { gzipSync, constants as Z } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,6 +59,11 @@ const FILES = [
   ['@rhwp/core/rhwp.js', 'rhwp/rhwp.js'],
   ['@rhwp/core/rhwp_bg.wasm', 'rhwp/rhwp_bg.wasm'],
   ['@rhwp/core/LICENSE', 'rhwp/LICENSE'],
+  // Office (LibreOffice in WebAssembly, MPL-2.0): the two big files are gzipped below
+  ['@matbee/libreoffice-converter/dist/browser.js', 'libreoffice/browser.js'],
+  ['@matbee/libreoffice-converter/dist/browser.worker.global.js', 'libreoffice/browser.worker.global.js'],
+  ['@matbee/libreoffice-converter/wasm/soffice.js', 'libreoffice/soffice.js'],
+  ['@matbee/libreoffice-converter/wasm/soffice.worker.js', 'libreoffice/soffice.worker.js'],
   // fonts
   ['pretendard/dist/web/static/woff2/Pretendard-Regular.woff2', 'fonts/Pretendard-Regular.woff2'],
   ['pretendard/dist/web/static/woff2/Pretendard-SemiBold.woff2', 'fonts/Pretendard-SemiBold.woff2'],
@@ -112,5 +118,19 @@ for (const [from, to] of FILES) {
     `const module = { exports: {} }; const exports = module.exports;\n${src}\nexport default module.exports;\n`);
   rmSync(join(out, 'qpdf/qpdf.js'));
 }
+// LibreOffice: soffice.wasm (147 MB) and soffice.data (100 MB) are stored gzipped (46 + 27 MB): GitHub refuses
+// files over 100 MB, and the download is a third. The page unpacks them with DecompressionStream (js/lib/office.js).
+for (const f of ['soffice.wasm', 'soffice.data']) {
+  const src = join(nm, '@matbee/libreoffice-converter/wasm', f);
+  if (!existsSync(src)) { console.error('MISSING', f); process.exitCode = 1; continue; }
+  const gz = gzipSync(readFileSync(src), { level: 9, memLevel: 9, strategy: Z.Z_DEFAULT_STRATEGY });
+  writeFileSync(join(out, 'libreoffice', f + '.gz'), gz);
+  n++; bytes += gz.length;
+}
+writeFileSync(join(out, 'libreoffice/LICENSE.txt'),
+  'LibreOffice (https://www.libreoffice.org) and @matbee/libreoffice-converter are licensed under the\n' +
+  'Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/\n' +
+  'Source: https://www.npmjs.com/package/@matbee/libreoffice-converter (version 2.7.2).\n' +
+  'The files here are unmodified; soffice.wasm and soffice.data are gzip-compressed copies.\n');
 // The HWP parser is our own file (copied from hwp-mcp); it lives in js/py/, not vendor/.
 console.log(`vendor: ${n}/${FILES.length} entries, ${(bytes / 1048576).toFixed(1)} MB`);

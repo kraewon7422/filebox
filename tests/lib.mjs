@@ -14,8 +14,14 @@ export const PORT = Number(process.env.FB_PORT || 8790);
 export const BASE = `http://localhost:${PORT}/`;
 
 export async function startServer() {
-  try { const r = await fetch(BASE); if (r.ok) return { stop() {} }; } catch { /* not running */ }
-  const p = spawn('python', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: root, stdio: 'ignore' });
+  let r = null;
+  try { r = await fetch(BASE); } catch { /* not running */ }
+  if (r?.ok) {
+    if (r.headers.get('cross-origin-embedder-policy') !== 'require-corp') throw new Error(`port ${PORT}: a server without COOP/COEP is running (old "python -m http.server"?). Stop it, or use FB_PORT.`);
+    return { stop() {} };
+  }
+  // the dev server sends COOP/COEP like the published site (the Office engine needs a cross-origin isolated page)
+  const p = spawn(process.execPath, [join(root, 'scripts', 'serve.mjs'), String(PORT)], { cwd: root, stdio: 'ignore' });
   for (let i = 0; i < 50; i++) {
     await new Promise(r => setTimeout(r, 200));
     try { if ((await fetch(BASE)).ok) return { stop: () => p.kill() }; } catch { /* wait */ }

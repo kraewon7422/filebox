@@ -29,10 +29,11 @@ const QUALITY = { high: 'QUALITY_HIGH', normal: 'QUALITY_MEDIUM', small: 'QUALIT
 
 /**
  * Convert a video Blob. opts: { format: 'mp4'|'webm', height: 0|1080|720|…, quality: 'high'|'normal'|'small',
- * mute, onProgress(0..1), signal }. → { blob, codec, width, height, duration } | null (use ffmpeg instead).
+ * mute, trim: { start, end } in seconds (v10), onProgress(0..1), signal }.
+ * → { blob, codec, width, height, duration } | null (use ffmpeg instead).
  */
 export async function convertVideo(blob, opts = {}) {
-  const { format = 'mp4', height = 0, quality = 'normal', mute = false, onProgress, signal } = opts;
+  const { format = 'mp4', height = 0, quality = 'normal', mute = false, trim = null, onProgress, signal } = opts;
   lastReason = null;
   if (!hasWebCodecs()) return no('no WebCodecs');
   const M = await lazy();
@@ -41,6 +42,11 @@ export async function convertVideo(blob, opts = {}) {
     let video;
     try { video = await input.getPrimaryVideoTrack(); } catch { return no('container'); } // a container it can not read
     if (!video) return no('no video track');
+    // a cut that starts past the end: say so (the caller shows the message) instead of making an empty file
+    if (trim) {
+      const length = await input.computeDuration().catch(() => null);
+      if (length != null && trim.start >= length) return { pastEnd: length };
+    }
     if (!(await video.canDecode())) return no(`cannot decode ${await video.getCodecParameterString().catch(() => '?') || video.codec}`);
     const audio = mute ? null : await input.getPrimaryAudioTrack().catch(() => null);
     const size = fitSize(video.displayWidth, video.displayHeight, height);
@@ -59,6 +65,7 @@ export async function convertVideo(blob, opts = {}) {
     });
     const conv = await M.Conversion.init({
       input, output, tracks: 'primary', showWarnings: false,
+      ...(trim ? { trim: { start: trim.start, ...(Number.isFinite(trim.end) ? { end: trim.end } : {}) } } : {}),
       video: { width: size.width, height: size.height, fit: 'fill', codec, quality: q, forceTranscode: true, hardwareAcceleration: 'no-preference' },
       // sound: copied as it is when the container takes it (no quality loss, no time), otherwise re-encoded
       audio: mute ? { discard: true } : { codec: audioCodec || undefined, quality: M.QUALITY_HIGH, numberOfChannels: audio && audio.numberOfChannels > 2 ? 2 : undefined },

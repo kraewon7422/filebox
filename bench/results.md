@@ -1,5 +1,74 @@
 ```json
 {
+ "after-archive": {
+  "at": "2026-12-28T18:54:47.129Z",
+  "unzip": {
+   "filebox": 0.7347000000029802,
+   "files": 600,
+   "native": 0.7820013000018662
+  },
+  "untarxz": {
+   "filebox": 1.3825,
+   "files": 300,
+   "native": 1.3071469999995315
+  },
+  "zip": {
+   "filebox": 1.0597000000029801,
+   "fileboxMB": 32.07,
+   "native": 1.1569285000005038,
+   "nativeMB": 32.2
+  }
+ },
+ "after-hwp": {
+  "at": "2026-12-28T18:00:42.413Z",
+  "public": {
+   "plain.hwp": {
+    "tag": "plain.hwp",
+    "isPriv": false,
+    "filebox": 0.5898999999985098,
+    "hangul": 1.4549723000091035,
+    "pagesRef": 1,
+    "pagesFb": 1,
+    "ssim": 0.9931692053119279,
+    "ssimMin": 0.9931692053119279,
+    "textRatio": 1
+   },
+   "plain.hwpx": {
+    "tag": "plain.hwpx",
+    "isPriv": false,
+    "filebox": 0.08670000000298023,
+    "hangul": 1.6697644999949262,
+    "pagesRef": 1,
+    "pagesFb": 1,
+    "ssim": 0.9931692053119279,
+    "ssimMin": 0.9931692053119279,
+    "textRatio": 1
+   },
+   "dist.hwp": {
+    "tag": "dist.hwp",
+    "isPriv": false,
+    "error": "hangul: metrics.py hwp-ref: \r\n  File \"C:\\dev\\projects\\filebox\\bench\\metrics.py\", line 96"
+   }
+  },
+  "private": {
+   "docs": 25,
+   "ok": 23,
+   "failed": 2,
+   "meanSsim": 0.8058,
+   "pagesMatch": 12,
+   "meanTextRatio": 0.9816,
+   "fileboxSecondsMean": 1.8684,
+   "hangulSecondsMean": 1.9385
+  }
+ },
+ "after-images": {
+  "at": "2026-12-28T18:18:06.234Z",
+  "photos": 24,
+  "filebox": 3.0509000000059605,
+  "fileboxMB": 3.38,
+  "native": 4.010420499995234,
+  "nativeMB": 4.07
+ },
  "after-pdf": {
   "at": "2026-12-28T16:26:58.331Z",
   "sourceMB": 66.09,

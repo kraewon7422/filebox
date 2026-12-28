@@ -382,6 +382,24 @@ function about() {
 /* ───────────── offline ───────────── */
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !new URLSearchParams(location.search).has('nosw')) {
   navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW', e));
+  // v10: the Office engine needs a cross-origin isolated page, and on a static host (GitHub Pages) only the
+  // service worker can add those headers. The very first visit is not isolated yet: when the worker takes over,
+  // reload once, but never while files are on the workbench (they would be lost; the Office tool asks then).
+  // Only right after opening, with nothing on screen to lose: no files, no open screen or dialog, nothing running,
+  // and not a phone that came from a transfer QR code (its join code is read from the address once).
+  const opened = performance.now(), fromQr = new URLSearchParams(location.search).has('join');
+  // files being dropped, pasted or picked are not on the workbench yet while they are read: count the gesture
+  let touched = false;
+  for (const ev of ['drop', 'paste', 'change']) document.addEventListener(ev, () => { touched = true; }, { capture: true, once: true });
+  if (!self.crossOriginIsolated && !navigator.serviceWorker.controller && !fromQr) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      const idle = !touched && !state.items.length && !state.running && !document.querySelector('dialog[open]') && performance.now() - opened < 8000;
+      if (idle && !sessionStorage.getItem('fb-isolate-reload')) {
+        sessionStorage.setItem('fb-isolate-reload', '1'); // once per tab: a browser that ignores the headers must not loop
+        location.reload();
+      }
+    }, { once: true });
+  }
 }
 
 applyStatic();

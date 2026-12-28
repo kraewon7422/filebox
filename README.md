@@ -1,6 +1,6 @@
 # 파일상자 (Filebox)
 
-브라우저에서 돌아가는 파일 도구 모음. 압축 풀기(ZIP, 7Z, RAR, ALZ, EGG 등), HWP를 PDF로, PDF와 이미지 도구, 글자 인식과 개인정보 가리기, 영상과 소리 변환, 레시피(여러 작업 한 번에), 중복 파일 찾기와 문서 비교, 폰 ↔ PC 전송.
+브라우저에서 돌아가는 파일 도구 모음. 압축 풀기(ZIP, 7Z, RAR, ALZ, EGG 등), HWP를 PDF로, Word·Excel·PowerPoint를 PDF로(형식 바꾸기도), PDF와 이미지 도구, 글자 인식과 개인정보 가리기, 영상과 소리 변환, 레시피(여러 작업 한 번에), 중복 파일 찾기와 문서 비교, 폰 ↔ PC 전송.
 모든 처리는 이 기기의 브라우저 안에서 하고, 파일을 서버로 보내지 않습니다. 한 번 연 도구는 오프라인에서도 작동합니다.
 화면 언어: 한국어 / English (오른쪽 위 `한 | EN`).
 
@@ -15,14 +15,14 @@
 | 도구 | 확인한 버전 | 용도 |
 |---|---|---|
 | Node.js | 24 | 라이브러리 설치, `vendor/` 만들기, 테스트 |
-| Python + Pillow + OpenCV | 3.14 + Pillow 12 + opencv-python 4 | 테스트용 샘플 파일 만들기 (그림, 짧은 영상), 로컬 서버 |
+| Python + Pillow + OpenCV | 3.14 + Pillow 12 + opencv-python 4 | 테스트용 샘플 파일 만들기 (그림, 짧은 영상) |
 | Google Chrome | 설치된 것 | 브라우저 테스트 (puppeteer-core가 사용) |
 
 ```
 git clone <저장소> filebox
 cd filebox
 npm ci              # package-lock.json 그대로 설치 (약 15초)
-npm run vendor      # node_modules → vendor/ 로 앱이 쓰는 파일 복사 + fontkit 패치 (약 85MB)
+npm run vendor      # node_modules → vendor/ 로 앱이 쓰는 파일 복사 + fontkit 패치, 오피스 엔진 압축 (약 160MB, 10초)
 npm run samples     # 테스트 샘플 생성. HEIC 예제와 libarchive 테스트 파일은 GitHub에서 한 번 받아 samples/.cache에 둠
 ```
 
@@ -33,6 +33,8 @@ npm run samples     # 테스트 샘플 생성. HEIC 예제와 libarchive 테스�
 ```
 npm run serve       # http://localhost:8790
 ```
+
+오피스 변환 엔진(LibreOffice)은 여러 스레드를 쓰기 때문에 페이지가 "cross-origin isolated" 상태여야 합니다. `npm run serve`(scripts/serve.mjs)와 `npm run share`는 필요한 헤더(COOP/COEP)를 보내고, GitHub Pages처럼 헤더를 못 정하는 곳에서는 `sw.js`가 대신 붙입니다. 그래서 처음 방문 때는 서비스 워커가 자리 잡자마자 페이지를 한 번 새로 고칩니다(작업대가 비어 있을 때만). `python -m http.server`로 띄우면 오피스 변환만 안 됩니다.
 
 ### 폰 ↔ PC 전송
 
@@ -55,7 +57,7 @@ npm run share       # 0.0.0.0:8790 에서 앱 + 전송 서버. 폰에서 열 주
 
 `main` 브랜치에 올리면 `.github/workflows/pages.yml` 이 사이트를 만들어 올립니다. 순서는 이렇습니다.
 
-1. `npm ci`, `npm run vendor`: 엔진(`vendor/`, 약 95MB)을 `package-lock.json` 그대로 새로 받습니다. `vendor/` 는 git에 넣지 않습니다.
+1. `npm ci`, `npm run vendor`: 엔진(`vendor/`, 약 160MB. 오피스 엔진의 큰 두 파일은 gzip으로 줄여 각각 100MB 아래)을 `package-lock.json` 그대로 새로 받습니다. `vendor/` 는 git에 넣지 않습니다.
 2. `npm run samples`, `npm test`, 전송 테스트, 배포 점검. 하나라도 실패하면 올리지 않습니다.
 3. `node scripts/site.mjs _site`: 앱에 필요한 파일만 모읍니다. 테스트, 샘플, 벤치마크, 메모는 빠집니다(목록은 `server/share.mjs` 의 `PUBLIC`).
 

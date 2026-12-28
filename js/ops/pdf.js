@@ -616,6 +616,52 @@ defineOp({
   },
 });
 
+/* ── v10: tables in a PDF → Excel or CSV ── */
+defineOp({
+  id: 'pdf-tables', group: 'PDF', icon: 'table', title: 'PDF 표 → 엑셀',
+  desc: '표를 찾아 XLSX나 CSV로',
+  accepts: items => all(items, isPdf),
+  params: [
+    { key: 'format', label: '형식', type: 'select', default: 'xlsx', options: [['xlsx', 'XLSX (표마다 시트 하나)'], ['csv', 'CSV (표마다 파일 하나)']] },
+    { key: 'pages', label: '쪽 범위', type: 'text', default: '', help: '비우면 전체. 예: 1-3, 5' },
+  ],
+  async run(items, p, ctx) {
+    const J = await lazy.pdfjs();
+    const { findTables } = await import('../core/tables.js');
+    const X = await import('../core/xlsx.js');
+    const out = [], missing = [];
+    for (const it of items) {
+      const doc = await J.openPdf(await bytesOf(it));
+      const found = [];
+      try {
+        const pages = p.pages?.trim() ? P.parsePages(p.pages, doc.numPages).map(i => i + 1) : Array.from({ length: doc.numPages }, (_, i) => i + 1);
+        for (const [k, n] of pages.entries()) {
+          checkCancel(ctx.signal);
+          ctx.progress(k / pages.length, `${it.name}: ${n}/${doc.numPages}쪽`);
+          const { words, segs } = await J.pageWordsAndLines(doc, n);
+          findTables(words, segs).forEach((tb, i) => found.push({ name: t('{0}쪽 표{1}', { 0: n, 1: i + 1 }), page: n, idx: i + 1, rows: tb.rows }));
+        }
+      } finally { J.closePdf(doc); }
+      // one file without a table does not throw away the others' results
+      if (!found.length) { missing.push(it.name); ctx.log(t('{0}: 표를 찾지 못했어요. 스캔한 PDF라면 먼저 글자 인식(OCR)을 해 주세요.', { 0: it.name }), 'warn'); continue; }
+      const stem = splitName(it.name).stem;
+      if (p.format === 'csv') {
+        // Excel opens UTF-8 CSV correctly only with a BOM
+        const esc = v => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+        for (const f of found) {
+          const text = '\uFEFF' + f.rows.map(r => r.map(esc).join(',')).join('\r\n') + '\r\n';
+          out.push({ name: `${stem}_${f.page}-${f.idx}.csv`, blob: new Blob([text], { type: 'text/csv;charset=utf-8' }), note: t('{0}줄 × {1}칸', { 0: f.rows.length, 1: f.rows[0].length }) });
+        }
+      } else {
+        const bytes = await X.writeXlsx(found.map(f => ({ name: f.name, rows: f.rows })));
+        out.push({ name: `${stem}.xlsx`, blob: new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), note: t('표 {0}개', { 0: found.length }) });
+      }
+    }
+    if (!out.length) throw new Error(t('{0}: 표를 찾지 못했어요. 스캔한 PDF라면 먼저 글자 인식(OCR)을 해 주세요.', { 0: missing.join(', ') }));
+    return out;
+  },
+});
+
 defineOp({
   id: 'images-to-pdf', group: 'PDF', icon: 'docpdf', title: '이미지 → PDF',
   desc: '여러 장을 순서대로 한 파일로. HEIC 지원',

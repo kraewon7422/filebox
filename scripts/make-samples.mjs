@@ -311,3 +311,117 @@ put('recipe-homework.zip', await writeZip([
   { path: '과제/3_사진.jpg', data: readFileSync(join(out, 'img.jpg')) },
 ]));
 console.log('samples written to', out);
+
+// ── v10 Office: hand-made Word / Excel / PowerPoint files (Korean), then the old formats and OpenDocument made from
+// them by the same engine the app uses (LibreOffice in WebAssembly, run here under Node). ──
+{
+  const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const PREL = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const rels = list => X + `<Relationships xmlns="${PREL}">` + list.map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`).join('') + '</Relationships>';
+  const types = over => X + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + over.map(([p, t]) => `<Override PartName="${p}" ContentType="application/vnd.openxmlformats-officedocument.${t}"/>`).join('') + '</Types>';
+  const zip = files => writeZip(files.map(([path, s]) => ({ path, data: enc(s) })));
+
+  // Word: heading, paragraph, 2x2 table
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const p = (t, big) => `<w:p><w:r>${big ? '<w:rPr><w:b/><w:sz w:val="36"/></w:rPr>' : ''}<w:t xml:space="preserve">${t}</w:t></w:r></w:p>`;
+  const cell = t => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${p(t)}</w:tc>`;
+  const docx = await zip([
+    ['[Content_Types].xml', types([['/word/document.xml', 'wordprocessingml.document.main+xml']])],
+    ['_rels/.rels', rels([['rId1', 'officeDocument', 'word/document.xml']])],
+    ['word/document.xml', X + `<w:document xmlns:w="${W}"><w:body>${p('화학 수행평가 보고서', true)}${p('반응 속도를 세 번 측정했다. Python으로 그래프를 그렸다.')}<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>${cell('온도')}${cell('시간(초)')}</w:tr><w:tr>${cell('25도')}${cell('42')}</w:tr></w:tbl>${p('결론: 온도가 높을수록 빨랐다.')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`],
+  ]);
+  // Excel: one sheet, inline strings + numbers + a formula
+  const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const c = (r, v) => typeof v === 'number' ? `<c r="${r}"><v>${v}</v></c>` : v.startsWith('=') ? `<c r="${r}"><f>${v.slice(1)}</f></c>` : `<c r="${r}" t="inlineStr"><is><t>${v}</t></is></c>`;
+  const rows = [['이름', '점수'], ['가람', 88], ['나래', 95], ['평균', '=AVERAGE(B2:B3)']];
+  const xlsx = await zip([
+    ['[Content_Types].xml', types([['/xl/workbook.xml', 'spreadsheetml.sheet.main+xml'], ['/xl/worksheets/sheet1.xml', 'spreadsheetml.worksheet+xml']])],
+    ['_rels/.rels', rels([['rId1', 'officeDocument', 'xl/workbook.xml']])],
+    ['xl/workbook.xml', X + `<workbook xmlns="${S}" xmlns:r="${REL}"><sheets><sheet name="성적" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', rels([['rId1', 'worksheet', 'worksheets/sheet1.xml']])],
+    ['xl/worksheets/sheet1.xml', X + `<worksheet xmlns="${S}"><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => c('AB'[j] + (i + 1), v)).join('')}</row>`).join('')}</sheetData></worksheet>`],
+  ]);
+  // PowerPoint: master + layout + two slides (no theme: LibreOffice and PowerPoint both cope? checked below)
+  const A = 'http://schemas.openxmlformats.org/drawingml/2006/main', P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+  const tree = inner => `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${inner}</p:spTree></p:cSld>`;
+  const box = (id, text, y, size) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="t${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="600000" y="${y}"/><a:ext cx="8000000" cy="900000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR" sz="${size}"/><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const slide = (title, body) => X + `<p:sld xmlns:a="${A}" xmlns:p="${P}" xmlns:r="${REL}">${tree(box(2, title, 500000, 4000) + box(3, body, 2000000, 2400))}<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+  const theme = X + `<a:theme xmlns:a="${A}" name="기본"><a:themeElements><a:clrScheme name="c"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F1F1F"/></a:dk2><a:lt2><a:srgbClr val="EEEEEE"/></a:lt2>${['accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].map(k => `<a:${k}><a:srgbClr val="4472C4"/></a:${k}>`).join('')}<a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme><a:fontScheme name="f"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="m"><a:fillStyleLst>${'<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${'<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>'.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${'<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${'<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+  const CLR = '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>';
+  const pptx = await zip([
+    ['[Content_Types].xml', types([['/ppt/presentation.xml', 'presentationml.presentation.main+xml'], ['/ppt/slideMasters/slideMaster1.xml', 'presentationml.slideMaster+xml'], ['/ppt/slideLayouts/slideLayout1.xml', 'presentationml.slideLayout+xml'], ['/ppt/slides/slide1.xml', 'presentationml.slide+xml'], ['/ppt/slides/slide2.xml', 'presentationml.slide+xml'], ['/ppt/theme/theme1.xml', 'theme+xml']])],
+    ['_rels/.rels', rels([['rId1', 'officeDocument', 'ppt/presentation.xml']])],
+    ['ppt/presentation.xml', X + `<p:presentation xmlns:a="${A}" xmlns:p="${P}" xmlns:r="${REL}"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`],
+    ['ppt/_rels/presentation.xml.rels', rels([['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'], ['rId2', 'slide', 'slides/slide1.xml'], ['rId3', 'slide', 'slides/slide2.xml'], ['rId4', 'theme', 'theme/theme1.xml']])],
+    ['ppt/slideMasters/slideMaster1.xml', X + `<p:sldMaster xmlns:a="${A}" xmlns:p="${P}" xmlns:r="${REL}">${tree('')}${CLR}<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`],
+    ['ppt/slideMasters/_rels/slideMaster1.xml.rels', rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['rId2', 'theme', '../theme/theme1.xml']])],
+    ['ppt/slideLayouts/slideLayout1.xml', X + `<p:sldLayout xmlns:a="${A}" xmlns:p="${P}" xmlns:r="${REL}" type="blank">${tree('')}<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`],
+    ['ppt/slideLayouts/_rels/slideLayout1.xml.rels', rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']])],
+    ['ppt/slides/slide1.xml', slide('동아리 발표', '첫 번째 장: 활동 소개')],
+    ['ppt/slides/_rels/slide1.xml.rels', rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']])],
+    ['ppt/slides/slide2.xml', slide('실험 결과', '두 번째 장: 평균 91.5점')],
+    ['ppt/slides/_rels/slide2.xml.rels', rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']])],
+    ['ppt/theme/theme1.xml', theme],
+  ]);
+  put('office.docx', docx); put('office.xlsx', xlsx); put('office.pptx', pptx);
+  const lo = await import('@matbee/libreoffice-converter');
+  const fonts = [{ filename: 'NotoSansKR-Regular.ttf', data: readFileSync(join(root, 'node_modules/@expo-google-fonts/noto-sans-kr/400Regular/NotoSansKR_400Regular.ttf')) }];
+  for (const [from, bytes, tos] of [['docx', docx, ['doc', 'odt', 'rtf']], ['xlsx', xlsx, ['xls', 'ods']], ['pptx', pptx, ['ppt', 'odp']]]) {
+    for (const to of tos) {
+      const r = await lo.convertDocument(bytes, { inputFormat: from, outputFormat: to }, { fonts, wasmPath: join(root, 'node_modules/@matbee/libreoffice-converter/wasm') });
+      put(`office.${to}`, r.data);
+    }
+  }
+  console.log('office samples: docx xlsx pptx doc odt rtf xls ods ppt odp');
+
+  // v10 tables: a Word table with borders (a two-line cell, an empty cell), turned into PDF by the same engine
+  {
+    const brd = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(k => `<w:${k} w:val="single" w:sz="6"/>`).join('') + '</w:tblBorders>';
+    const tc = (...lines) => `<w:tc><w:tcPr><w:tcW w:w="2600" w:type="dxa"/></w:tcPr>${lines.map(l => p(l)).join('')}</w:tc>`;
+    const tr = (...cells) => `<w:tr>${cells.join('')}</w:tr>`;
+    const tdoc = await zip([
+      ['[Content_Types].xml', types([['/word/document.xml', 'wordprocessingml.document.main+xml']])],
+      ['_rels/.rels', rels([['rId1', 'officeDocument', 'word/document.xml']])],
+      ['word/document.xml', X + `<w:document xmlns:w="${W}"><w:body>${p('실험 기록표', true)}${p('세 번 잰 값을 아래 표에 적었다.')}<w:tbl><w:tblPr>${brd}</w:tblPr><w:tblGrid><w:gridCol w:w="2600"/><w:gridCol w:w="2600"/><w:gridCol w:w="2600"/></w:tblGrid>${tr(tc('회차'), tc('온도'), tc('메모'))}${tr(tc('1'), tc('25.5'), tc('처음', '다시 잼'))}${tr(tc('2'), tc('1,234'), tc(''))}${tr(tc('3'), tc('31'), tc('끝'))}</w:tbl>${p('표 아래의 평범한 문장이다.')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`],
+    ]);
+    const r = await lo.convertDocument(tdoc, { inputFormat: 'docx', outputFormat: 'pdf' }, { fonts, wasmPath: join(root, 'node_modules/@matbee/libreoffice-converter/wasm') });
+    put('tables-word.pdf', r.data);
+  }
+  // drawn with pdf-lib: a booktabs table (horizontal rules only), a table with no lines, and plain prose
+  {
+    const { PDFDocument } = await import('../vendor/pdf-lib/pdf-lib.esm.min.js');
+    const { default: fontkit } = await import('../vendor/pdf-lib/fontkit.mjs');
+    const d = await PDFDocument.create(); d.registerFontkit(fontkit);
+    const f = await d.embedFont(readFileSync(join(root, 'vendor/fonts/Pretendard-Regular.ttf')), { subset: true });
+    const pg = d.addPage([595, 842]);
+    const txt = (s, x, y) => pg.drawText(s, { x, y, size: 11, font: f });
+    const rule = (y, w = 1) => pg.drawLine({ start: { x: 60, y }, end: { x: 330, y }, thickness: w });
+    txt('과목별 평균', 60, 780);
+    rule(770, 1.2); [['과목', '평균', '인원'], ['국어', '81.5', '30'], ['수학', '77', '29'], ['영어', '90', '30']].forEach((row, i) => {
+      row.forEach((v, j) => txt(v, 66 + j * 100, 754 - i * 20 - (i ? 6 : 0)));
+      if (i === 0) rule(744, 0.6);
+    });
+    rule(676, 1.2);
+    txt('선이 없는 표:', 60, 630);
+    [['이름', '반', '번호'], ['홍 길동', '1', '7'], ['김 철수', '2', '12']].forEach((row, i) => row.forEach((v, j) => txt(v, 66 + j * 100, 605 - i * 18)));
+    ['그날 아침 우리는 일찍 길을 나섰다. 안개가 짙어서 앞이 잘 보이지 않았다.', '다리를 건너자 마을이 나타났고 사람들은 벌써 장터에 모여 있었다.']
+      .forEach((l, i) => txt(l, 60, 500 - i * 16));
+    put('tables-drawn.pdf', await d.save());
+    const d2 = await PDFDocument.create(); d2.registerFontkit(fontkit);
+    const f2 = await d2.embedFont(readFileSync(join(root, 'vendor/fonts/Pretendard-Regular.ttf')), { subset: true });
+    const p2 = d2.addPage([595, 842]);
+    ['표가 없는 문서입니다.', '그날 아침 우리는 일찍 길을 나섰다. 안개가 짙어서 앞이 잘 보이지 않았다.', '다리를 건너자 마을이 나타났고 사람들은 벌써 장터에 모여 있었다.']
+      .forEach((l, i) => p2.drawText(l, { x: 60, y: 780 - i * 16, size: 11, font: f2 }));
+    p2.drawLine({ start: { x: 60, y: 800 }, end: { x: 535, y: 800 }, thickness: 0.8 });
+    p2.drawLine({ start: { x: 60, y: 60 }, end: { x: 535, y: 60 }, thickness: 0.8 });
+    put('tables-none.pdf', await d2.save());
+  }
+  console.log('table samples: tables-word.pdf tables-drawn.pdf tables-none.pdf');
+  // Korean CSV as old Excel saves it (CP949), for "표 형식 바꾸기"
+  put('office-cp949.csv', cp949('이름,점수\r\n가람,88\r\n나래,95\r\n'));
+}
+// ── v10 subtitles: a two-language SMI in CP949 (how most Korean .smi files are saved) and an SRT ──
+put('subs-cp949.smi', cp949('<SAMI>\r\n<HEAD>\r\n<TITLE>테스트</TITLE>\r\n<STYLE TYPE="text/css">\r\n<!--\r\n.KRCC { Name: 한국어; lang: ko-KR; SAMIType: CC; }\r\n.ENCC { Name: English; lang: en-US; SAMIType: CC; }\r\n-->\r\n</STYLE>\r\n</HEAD>\r\n<BODY>\r\n<SYNC Start=1000><P Class=KRCC>안녕하세요<br>반가워요\r\n<P Class=ENCC>Hello\r\n<SYNC Start=3500><P Class=KRCC>&nbsp;\r\n<P Class=ENCC>&nbsp;\r\n<SYNC Start=4000><P Class=KRCC>두 번째 자막\r\n<SYNC Start=6000><P Class=KRCC>&nbsp;\r\n</BODY>\r\n</SAMI>\r\n'));
+put('subs.srt', enc('1\n00:00:01,000 --> 00:00:03,500\n안녕하세요\n\n2\n00:00:04,000 --> 00:00:06,000\n두 번째 자막\n'));
+process.exit(0); // the Office engine keeps worker threads alive

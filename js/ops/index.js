@@ -2,6 +2,7 @@
 import './basic.js';
 import './archive.js';
 import './docs.js';
+import './office.js';
 import './pdf.js';
 import './images.js';
 import './privacy.js';

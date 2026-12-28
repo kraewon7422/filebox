@@ -166,3 +166,117 @@ defineOp({
     return outs;
   },
 });
+
+/* ── v10: subtitles (SMI ↔ SRT ↔ VTT, sync shift, frame-rate fix) ── */
+const SUB_EXT = ['smi', 'sami', 'srt', 'vtt'];
+const isSubs = it => ['smi', 'srt', 'vtt'].includes(it.det?.ext) || (it.det?.kind === 'text' && SUB_EXT.includes(splitName(it.name).ext));
+
+defineOp({
+  id: 'subs-convert', group: '미디어', icon: 'text', title: '자막 변환',
+  desc: 'SMI, SRT, VTT 바꾸기, 싱크 맞추기',
+  accepts: items => all(items, isSubs),
+  suggest: () => true,
+  params: [
+    { key: 'to', label: '바꿀 형식', type: 'select', default: 'srt', options: [['srt', 'SRT (.srt)'], ['smi', 'SMI (.smi)'], ['vtt', 'WebVTT (.vtt)']] },
+    { key: 'shift', label: '싱크 (초)', type: 'number', default: 0, step: 0.1, min: -3600, max: 3600, help: '+는 자막을 늦게, -는 빠르게. 예: 자막이 1.5초 먼저 나오면 1.5' },
+    { key: 'ratio', label: '프레임 속도 보정', type: 'select', default: '1', options: [['1', '그대로'], [String(25 / 23.976), '25fps 자막을 23.976fps 영상에'], [String(23.976 / 25), '23.976fps 자막을 25fps 영상에']] },
+  ],
+  async run(items, p, ctx) {
+    const S = await import('../core/subs.js');
+    const { readText } = await import('../ui.js');
+    const out = [];
+    for (const it of items) {
+      checkCancel(ctx.signal);
+      const text = await readText(it.blob, Infinity);
+      const kind = S.sniffSubs(text);
+      if (!kind) throw new Error(t('{0}: 자막 파일이 아니에요 (SMI, SRT, VTT만).', { 0: it.name }));
+      // an SMI can hold several languages: one output file per language
+      const tracks = kind === 'smi'
+        ? (({ langs, cues }) => langs.map(l => ({ suffix: langs.length > 1 ? `_${l.name || l.cls}` : '', cues: cues[l.cls] })))(S.parseSmi(text))
+        : [{ suffix: '', cues: S.parseSrt(text) }];
+      const { stem, ext } = splitName(it.name);
+      const moved = Number(p.shift) || Number(p.ratio) !== 1;
+      for (const tr of tracks) {
+        const cues = S.retime(tr.cues, { shiftMs: Math.round((Number(p.shift) || 0) * 1000), ratio: Number(p.ratio) || 1 });
+        if (!cues.length) continue;
+        const body = p.to === 'smi' ? S.writeSmi(cues, { title: stem }) : p.to === 'vtt' ? S.writeVtt(cues) : S.writeSrt(cues);
+        const same = !tr.suffix && (ext === p.to || (ext === 'sami' && p.to === 'smi'));
+        const name = `${stem}${tr.suffix}${same && moved ? '_싱크' : ''}.${p.to}`;
+        // UTF-8 with a BOM for SRT/SMI: older players and Windows apps then read Korean correctly
+        const bom = p.to === 'vtt' ? '' : '\uFEFF';
+        const type = { srt: 'application/x-subrip', smi: 'application/smil', vtt: 'text/vtt' }[p.to];
+        out.push({ name, blob: new Blob([bom + body], { type: `${type};charset=utf-8` }), note: t('{0}줄', { 0: cues.length }) });
+      }
+      ctx.log(`${it.name} → ${p.to.toUpperCase()}`);
+    }
+    if (!out.length) throw new Error(t('바꿀 자막이 없어요.'));
+    return out;
+  },
+});
+
+/* ── v10: cut a part out of a video or a sound file ── */
+/** "1:23" "83" "1:02:03.5" "1분 5초"-free plain forms → seconds; '' → null; anything else → NaN */
+export function parseClock(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  if (!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(s)) return NaN;
+  return s.split(':').reduce((acc, part) => acc * 60 + Number(part), 0);
+}
+const COPY_EXT = ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', 'ts', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'wav'];
+
+defineOp({
+  id: 'media-trim', group: '미디어', icon: 'film', title: '구간 자르기',
+  desc: '영상이나 소리에서 원하는 부분만',
+  accepts: items => all(items, it => isVideo(it) || isAudio(it)),
+  params: [
+    { key: 'start', label: '시작', type: 'text', default: '0:00', help: '분:초 또는 초. 예: 1:30, 90, 1:02:03' },
+    { key: 'end', label: '끝', type: 'text', default: '', help: '비우면 끝까지' },
+    { key: 'mode', label: '방식', type: 'select', default: 'copy', options: [['copy', '빠르게 (화질 그대로, 다시 압축 안 함)'], ['exact', '정확하게 (다시 압축, 느림)']], help: '빠르게는 시작이 가장 가까운 앞쪽 키프레임으로 맞춰져 최대 몇 초 앞에서 시작할 수 있어요' },
+  ],
+  async run(items, p, ctx) {
+    const start = parseClock(p.start) ?? 0, end = parseClock(p.end);
+    if (!Number.isFinite(start) || (end !== null && !Number.isFinite(end))) throw new Error(t('시작과 끝은 1:30 이나 90 처럼 적어 주세요.'));
+    if (end !== null && end <= start) throw new Error(t('끝이 시작보다 뒤여야 해요.'));
+    const span = end === null ? null : end - start;
+    const cut = name => `${splitName(name).stem}_${fmtTime(start).replace(':', '.')}-${end === null ? t('끝') : fmtTime(end).replace(':', '.')}`;
+    const outs = [];
+    for (const it of items) {
+      checkCancel(ctx.signal);
+      const ext = (splitName(it.name).ext || it.det?.ext || '').toLowerCase();
+      // exact cut of a video: the browser's own codecs first (fast), ffmpeg when they can not do it
+      if (p.mode === 'exact' && isVideo(it) && engines.webcodecs) {
+        const label = t('{0}: 변환 중', { 0: it.name });
+        const W = await lazyFast();
+        const format = ext === 'webm' ? 'webm' : 'mp4';
+        const fast = await W.convertVideo(it.blob, { format, trim: { start, end: end ?? Infinity }, signal: ctx.signal, onProgress: f => ctx.progress(f, label) });
+        checkCancel(ctx.signal);
+        if (fast?.pastEnd != null) throw new Error(t('{0}: 시작({1})이 길이({2})보다 뒤예요.', { 0: it.name, 1: fmtTime(start), 2: fmtTime(fast.pastEnd) }));
+        if (fast) {
+          engines.last = `webcodecs:${fast.codec}`;
+          const stop = Math.min(end ?? Infinity, fast.duration ?? Infinity);
+          outs.push({ name: `${cut(it.name)}.${format}`, blob: fast.blob, note: Number.isFinite(stop) ? fmtTime(stop - start) : '?' });
+          continue;
+        }
+      }
+      outs.push(await convert(it, ctx, (info, F) => {
+        if (info.duration && start >= info.duration) throw F.userError(t('{0}: 시작({1})이 길이({2})보다 뒤예요.', { 0: it.name, 1: fmtTime(start), 2: fmtTime(info.duration) }));
+        const before = ['-ss', String(start)];
+        const len = span === null ? [] : ['-t', String(span)];
+        const stop = Math.min(end ?? Infinity, info.duration || Infinity);
+        const note = Number.isFinite(stop) ? fmtTime(stop - start) : fmtTime(span);
+        const streams = info.video ? ['-map', '0:V?', '-map', '0:a?'] : ['-map', '0:a?'];
+        if (p.mode !== 'exact') {
+          const out = COPY_EXT.includes(ext) ? ext : (info.video ? 'mkv' : 'mka');
+          return { before, ext: out, name: `${cut(it.name)}.${out}`, note, args: [...len, ...streams, '-c', 'copy', '-avoid_negative_ts', 'make_zero', ...(['mp4', 'mov', 'm4v', 'm4a'].includes(out) ? ['-movflags', '+faststart'] : [])] };
+        }
+        if (info.video) {
+          const sound = !!info.audio;
+          return { before, ext: 'mp4', name: `${cut(it.name)}.mp4`, note, args: [...len, '-map', '0:V:0', ...(sound ? ['-map', '0:a:0'] : []), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', ...(sound ? ['-c:a', 'aac', '-b:a', '192k'] : ['-an']), '-movflags', '+faststart'] };
+        }
+        const aext = AUDIO_ARGS[ext] ? ext : 'mp3';
+        return { before, ext: aext, name: `${cut(it.name)}.${aext}`, note, args: [...len, '-vn', '-map', '0:a:0', ...AUDIO_ARGS[aext]('192')] };
+      }));
+    }
+    return outs;
+  },
+});
