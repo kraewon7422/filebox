@@ -125,30 +125,49 @@ export function stitchPlan(profiles) {
   return planFromJoins(profiles, joins);
 }
 
-/** what joins shot a to the next shot b: { top, bottom, d, err } (d null when no overlap was found) */
+/**
+ * what joins shot a to the next shot b: { top, bottom, d, err, close } (d null when no overlap was found; d 0 with
+ * same: true when b is the same screen again, as when one more shot is taken at the end of a chat)
+ */
 export function findJoin(a, b) {
-  const bars = a.height === b.height ? fixedBars(a, b) : { top: 0, bottom: 0 };
+  const bars = fixedBars(a, b); // counts from each shot's own top and bottom, so different heights work too
+  if (a.height === b.height) { // the same screen again?
+    let ink = 0, same = 0;
+    for (let y = 0; y < a.height; y++) {
+      if (!a.ink[y] && !b.ink[y]) continue;
+      ink++;
+      if (sameRow(a, y, b, y)) same++;
+    }
+    if (!ink || same / ink >= 0.97) return { top: 0, bottom: 0, d: 0, err: 0, close: 1, same: true };
+  }
   const s = findScroll(a, b, bars);
   return { ...bars, d: s ? s.d : null, err: s ? s.err : null, close: s ? s.close : null };
 }
 
-/** pieces from joins already found (the op finds them one by one, with progress and Stop) */
+/**
+ * pieces from joins already found (the op finds them one by one, with progress and Stop). Each piece starts exactly
+ * where the last one ended and ends above the bottom bar its own join found (a bar found too tall only moves the seam;
+ * one found too short would lose rows, so each join's own bar is used, never the smallest of all).
+ */
 export function planFromJoins(profiles, joins) {
   const n = profiles.length;
-  // One top bar and one bottom bar for all shots: the smallest found between any two (a few blank rows can match by
-  // chance between two shots; a real bar is in every shot). Each piece starts exactly where the last one ended.
-  const T = joins.length ? Math.min(...joins.map(j => j.top)) : 0;
-  const B = joins.length ? Math.min(...joins.map(j => j.bottom)) : 0;
-  const pieces = [{ img: 0, y0: 0, y1: profiles[0].height - B }];
-  let prevEnd = profiles[0].height - B; // in the previous shot's rows
+  const real = joins.filter(j => !j.same);
+  const fallback = { top: real.length ? Math.min(...real.map(j => j.top)) : 0, bottom: real.length ? Math.min(...real.map(j => j.bottom)) : 0 };
+  const bar = i => (joins[i] && !joins[i].same ? joins[i] : fallback); // bars of the join after shot i
+  const barIn = i => (joins[i - 1] && !joins[i - 1].same ? joins[i - 1] : fallback); // bars of the join before shot i
+  const T = fallback.top;
+  const lastBottom = n > 1 ? barIn(n - 1).bottom : 0;
+  const endOf = i => profiles[i].height - (i < n - 1 ? bar(i).bottom : lastBottom);
+  const pieces = [{ img: 0, y0: 0, y1: endOf(0) }];
+  let prevEnd = endOf(0); // in the previous shot's rows
   for (let i = 1; i < n; i++) {
-    const j = joins[i - 1], end = profiles[i].height - B;
+    const j = joins[i - 1], end = endOf(i), top = barIn(i).top;
     // with a scroll d, the previous shot's row r is this shot's row r - d; with no overlap, the whole body is new
-    const start = j.d != null ? Math.max(T, prevEnd - j.d) : T;
+    const start = j.d != null ? Math.max(top, prevEnd - j.d) : top;
     pieces.push({ img: i, y0: start, y1: end });
     prevEnd = Math.max(start, end);
   }
-  if (B && n > 1) pieces.push({ img: n - 1, y0: profiles[n - 1].height - B, y1: profiles[n - 1].height });
+  if (lastBottom && n > 1) pieces.push({ img: n - 1, y0: profiles[n - 1].height - lastBottom, y1: profiles[n - 1].height });
   if (n > 1) addPatches(profiles, joins, pieces, T);
   return { pieces: pieces.filter(p => p.y1 > p.y0), joins };
 }
@@ -161,7 +180,7 @@ export function findOverlays(profiles, joins, T, tol = 10) {
   const H = Math.min(...profiles.map(p => p.height));
   const mask = Array.from({ length: H }, () => new Uint8Array(BINS));
   joins.forEach((j, i) => {
-    if (j.d == null) return;
+    if (!j.d) return; // no overlap, or the same screen again
     const a = profiles[i], b = profiles[i + 1];
     for (let y = T + j.d; y < Math.min(H, a.height - j.bottom); y++) {
       const oa = y * BINS, oc = (y - j.d) * BINS, of = y * BINS;
@@ -195,14 +214,23 @@ function addPatches(profiles, joins, pieces, T) {
   const last = profiles.length - 1;
   for (const pc of pieces) {
     if (pc.img === last) continue; // the last shot keeps its button: that is how the screen really looks
-    const j = joins[pc.img]; // the join to the next shot
-    if (j.d == null) continue;
     for (const o of overlays) {
       const y0 = Math.max(pc.y0, o.y0), y1 = Math.min(pc.y1, o.y1);
       if (y1 <= y0) continue;
-      const sy = y0 - j.d; // the same content in the next shot
-      const clear = sy >= T && overlays.every(q => sy + (y1 - y0) <= q.y0 || sy >= q.y1); // not under its own button
-      if (clear) (pc.patches ||= []).push({ img: pc.img + 1, sy, y0, y1, b0: o.b0, b1: o.b1 });
+      // the same content in a later shot, scrolled out from under the button (the next one, or one after it when a
+      // short last scroll left it still covered)
+      let shift = 0;
+      for (let k = pc.img; k < last; k++) {
+        const j = joins[k];
+        if (j.d == null) break;
+        shift += j.d;
+        const sy = y0 - shift;
+        if (sy < T) break;
+        if (overlays.every(q => sy + (y1 - y0) <= q.y0 || sy >= q.y1)) {
+          (pc.patches ||= []).push({ img: k + 1, sy, y0, y1, b0: o.b0, b1: o.b1 });
+          break;
+        }
+      }
     }
   }
 }

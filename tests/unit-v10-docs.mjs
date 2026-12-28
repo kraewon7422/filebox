@@ -180,6 +180,16 @@ export default async function ({ test, eq, ok }) {
     const seq = b.map(x => x.type === 'table' ? 'TABLE' : x.text.slice(0, 4).replace(/_.*/, '')).join(',');
     eq(seq, 'L0,TABLE,M0,N0', 'left+right of the top part joined (one paragraph runs across), table, then bottom left, bottom right');
   });
+  await test('pdfdoc: a narrow ruled table centred across the gutter also splits the page', () => {
+    const H = (y, x0, x1) => ({ x0, x1, y0: y - 0.4, y1: y + 0.4 }), V = (x, y0, y1) => ({ x0: x - 0.4, x1: x + 0.4, y0, y1 });
+    const cellWords = [W('가', 190, 255), W('나', 330, 255), W('1', 190, 275), W('2', 330, 275)];
+    const segs = [H(250, 180, 420), H(270, 180, 420), H(290, 180, 420), V(180, 250, 290), V(300, 250, 290), V(420, 250, 290)];
+    const words = [...prose(72, 100, 10, { tag: 'L', last: 6 }), ...prose(310, 100, 10, { tag: 'R', last: 6 }), ...cellWords,
+      ...prose(72, 310, 10, { tag: 'M' }), ...prose(310, 310, 10, { tag: 'N' })];
+    const b = PD.pageBlocks({ words, segs, width: 595, height: 842 });
+    const seq = b.map(x => x.type === 'table' ? 'TABLE' : x.text.slice(0, 4).replace(/_.*/, '')).join(',');
+    eq(seq, 'L0,TABLE,M0,N0');
+  });
   await test('pdfdoc: a centred heading in the left column, level with right-column text, stays in the band', () => {
     const left = prose(72, 114, 9, { tag: 'L' }), right = prose(310, 100, 10, { tag: 'R' });
     const words = [W('방법', 160, 100), ...left, ...right];

@@ -16,12 +16,13 @@ export default async function ({ test, eq, ok }) {
   const TOP = 50, BOT = 70, H = 700, BODY = H - TOP - BOT;
   const bar = (y, kind) => kind === 'top' ? (y % 10 < 5 ? 40 : 200) : (y % 14 < 7 ? 90 : 230);
   /** a screenshot showing page rows [s, s + BODY) between the bars; noise ± n; a "clock" in the status bar changes per shot */
-  const shot = (s, n = 0, clock = 0, fab = false) => {
+  const shot = (s, n = 0, clock = 0, fab = false, H = 700, typed = false) => {
     const d = new Uint8ClampedArray(W * H * 4);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4;
-      let v = y < TOP ? bar(y, 'top') : y >= H - BOT ? bar(y, 'bot') : page[((s + y - TOP) * W + x) * 4];
+      let v = y < TOP ? bar(y, 'top') : y >= H - BOT ? bar(H - y, 'bot') : page[((s + y - TOP) * W + x) * 4];
       if (y < TOP && y > 10 && y < 30 && x > 70) v = (clock * 37) % 255; // the clock changes between shots
+      if (typed && y >= H - BOT + 20 && y < H - BOT + 40 && x > 10 && x < 50) v = (x * 7) % 200; // text in the input box
       if (fab && y >= H - BOT - 60 && y < H - BOT - 20 && x >= 60 && x < 80) v = 30; // a floating button
       if (n) v += Math.round((rnd() - 0.5) * 2 * n);
       d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
@@ -107,5 +108,54 @@ export default async function ({ test, eq, ok }) {
     eq(sameRows(rows, want, TOP, lastTop), true, 'rows above the last screen');
     const dark = rows.slice(lastTop).filter(r => { let k = 0; for (let x = 60; x < 80; x++) if (r[x * 4] === 30) k++; return k === 20; }).length;
     eq(dark, 40, 'the last screen keeps its button');
+  });
+
+  const build = (shots, plan) => {
+    const rows = [];
+    for (const pc of plan.pieces) for (let y = pc.y0; y < pc.y1; y++) {
+      const r = shots[pc.img].data.slice(y * W * 4, (y + 1) * W * 4);
+      for (const q of pc.patches || []) if (y >= q.y0 && y < q.y1) {
+        const x0 = Math.floor(q.b0 * W / S.BINS), x1 = Math.ceil((q.b1 + 1) * W / S.BINS), sy = q.sy + y - q.y0;
+        r.set(shots[q.img].data.slice((sy * W + x0) * 4, (sy * W + x1) * 4), x0 * 4);
+      }
+      rows.push(r);
+    }
+    return rows;
+  };
+
+  await test('stitch: the same screen shot twice adds nothing', () => {
+    const shots = [shot(0, 0, 1), shot(300, 0, 2), shot(300, 0, 3)];
+    const plan = S.stitchPlan(shots.map(S.rowProfiles));
+    eq(plan.joins.map(j => j.d), [300, 0]);
+    const rows = build(shots, plan), want = expectRows(300);
+    eq(rows.length, want.length + BOT);
+    eq(sameRows(rows, want, TOP, want.length), true);
+  });
+
+  await test('stitch: a different input bar on the last shot (typed text) loses no rows', () => {
+    const shots = [shot(0), shot(300), shot(600, 0, 0, false, 700, true)];
+    const plan = S.stitchPlan(shots.map(S.rowProfiles));
+    eq(plan.joins.map(j => j.d), [300, 300]);
+    const rows = build(shots, plan), want = expectRows(600);
+    eq(rows.length, want.length + BOT, 'height');
+    eq(sameRows(rows, want, TOP, want.length), true, 'page rows');
+  });
+
+  await test('stitch: a taller shot in the middle still finds its bars and joins exactly', () => {
+    const shots = [shot(0), shot(250, 0, 0, false, 760), shot(560)];
+    const plan = S.stitchPlan(shots.map(S.rowProfiles));
+    eq(plan.joins.map(j => j.d), [250, 310]);
+    const rows = build(shots, plan), want = expectRows(560);
+    eq(rows.length, want.length + BOT, 'height');
+    eq(sameRows(rows, want, TOP, want.length), true, 'page rows');
+  });
+
+  await test('stitch: a last scroll shorter than the floating button still clears the button above', () => {
+    const starts = [0, 300, 320];
+    const shots = starts.map((s0, i) => shot(s0, 0, i, true));
+    const plan = S.stitchPlan(shots.map(S.rowProfiles));
+    eq(plan.joins.map(j => j.d), [300, 20]);
+    const rows = build(shots, plan), want = expectRows(320);
+    eq(sameRows(rows, want, TOP, TOP + 320), true, 'rows above the last screen');
   });
 }

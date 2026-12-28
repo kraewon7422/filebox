@@ -112,9 +112,13 @@ export function findColumns(lines, size, depth = 0) {
     const r = l.words.find(w => w.x0 >= best.x);
     return !!r && l.words[0].x1 <= best.x && Math.abs(r.x0 - best.g1) < size * 0.5;
   };
+  const s0 = best.s, e0 = best.e;
   while (best.s < best.e && !atEdge(lines[best.s])) best.s++;
   while (best.e > best.s && !atEdge(lines[best.e - 1])) best.e--;
-  if (best.e - best.s < 8 || !(best = judge(best.x, best.s, best.e))) return []; // what is left must pass again
+  // what is left must pass again; if it does not, columns above or below this run are still looked for
+  if (best.e - best.s < 8 || !(best = judge(best.x, best.s, best.e))) {
+    return [...findColumns(lines.slice(0, s0), size, depth + 1), ...findColumns(lines.slice(e0), size, depth + 1)];
+  }
   const band = lines.slice(best.s, best.e);
   return [
     ...findColumns(lines.slice(0, best.s), size, depth + 1),
@@ -142,15 +146,20 @@ export function pageBlocks({ words, segs = [], width, height }, body = null) {
   let tx0 = Infinity, tx1 = -Infinity;
   for (const w of clean) { tx0 = Math.min(tx0, w.x0); tx1 = Math.max(tx1, w.x1); }
   const wide = (a, b) => Math.max(a, b) - Math.min(a, b) > (tx1 - tx0) * 0.6;
-  const cuts = [...rules.filter(g => wide(g.x0, g.x1)).map(g => (g.y0 + g.y1) / 2), ...ruled.filter(t => wide(t.x0, t.x1)).flatMap(t => [t.y0, t.y1])]
+  // a ruled table that is wide, or that sits across the middle of the text, cuts the page like a wide rule
+  const mid = (tx0 + tx1) / 2;
+  const cutting = ruled.filter(t => wide(t.x0, t.x1) || (t.x0 < mid && t.x1 > mid));
+  const cuts = [...rules.filter(g => wide(g.x0, g.x1)).map(g => (g.y0 + g.y1) / 2), ...cutting.flatMap(t => [t.y0, t.y1])]
     .sort((a, b) => a - b);
+  // rules that belong to a table already found do not count against a band (they are that table's own lines)
+  const ownRule = g => ruled.some(t => (g.y0 + g.y1) / 2 >= t.y0 - 2 && (g.y0 + g.y1) / 2 <= t.y1 + 2 && Math.min(g.x0, g.x1) >= t.x0 - 2 && Math.max(g.x0, g.x1) <= t.x1 + 2);
   const parts = [];
   for (const l of textLines(free)) {
     let k = 0;
     while (k < cuts.length && cuts[k] < (l.y0 + l.y1) / 2) k++;
     (parts[k] ||= []).push(l);
   }
-  const bands = parts.filter(Boolean).flatMap(ls => findColumns(ls, size)).filter(b => !rules.some(g => !wide(g.x0, g.x1)
+  const bands = parts.filter(Boolean).flatMap(ls => findColumns(ls, size)).filter(b => !rules.some(g => !wide(g.x0, g.x1) && !ownRule(g)
     && Math.min(g.x0, g.x1) < b.x - 5 && Math.max(g.x0, g.x1) > b.x + 5 && (g.y0 + g.y1) / 2 > b.top + 2 && (g.y0 + g.y1) / 2 < b.bottom - 2))
     .sort((a, b) => a.top - b.top);
 

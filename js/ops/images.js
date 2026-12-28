@@ -102,7 +102,9 @@ defineOp({
 });
 
 /* ── v11: screenshots of one scrolled screen → one tall image ── */
-const MAX_H = 30000; // browsers refuse taller canvases; a longer result is cut into parts
+// browsers refuse taller canvases, and iOS Safari draws nothing past about 16.7 million pixels: a longer result is
+// cut into parts
+const maxRows = w => Math.max(1000, Math.min(30000, Math.floor(16e6 / w)));
 
 defineOp({
   id: 'img-stitch', group: '이미지', icon: 'stitch', title: '스크린샷 이어 붙이기',
@@ -124,6 +126,7 @@ defineOp({
         const k = canvases[0].width / c.width, d = document.createElement('canvas');
         d.width = canvases[0].width; d.height = Math.max(1, Math.round(c.height * k));
         d.getContext('2d').drawImage(c, 0, 0, d.width, d.height);
+        c.width = c.height = 0; // free the unscaled copy now
         c = d;
       }
       canvases.push(c);
@@ -157,7 +160,7 @@ defineOp({
     let hNow = 0;
     for (const pc of pieces) {
       const ph = pc.y1 - pc.y0;
-      if (hNow + ph > MAX_H && parts[parts.length - 1].length) { parts.push([]); hNow = 0; }
+      if (hNow + ph > maxRows(canvases[0].width) && parts[parts.length - 1].length) { parts.push([]); hNow = 0; }
       parts[parts.length - 1].push(pc);
       hNow += ph;
     }
@@ -180,8 +183,10 @@ defineOp({
       const blob = new Blob([await L.encodeCanvas(c, p.format, 0.92)], { type: L.MIME[p.format] });
       const name = `${base}_${t('이어붙임')}${parts.length > 1 ? `_${k + 1}` : ''}.${p.format}`;
       out.push({ name, blob, note: `${W}×${c.height} · ${humanSize(blob.size)}` });
+      c.width = c.height = 0; // free each part as soon as it is encoded
       ctx.progress(0.6 + 0.4 * (k + 1) / parts.length);
     }
+    for (const c of canvases) c.width = c.height = 0;
     return out;
   },
 });
