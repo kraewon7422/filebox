@@ -62,7 +62,11 @@ export function createEngine(sz, lines) {
       if (rc !== 0) {
         if (rc === 'crash') throw new SevenZipError(password ? '암호가 틀렸거나 파일이 손상됐어요.' : '7-Zip 엔진이 이 파일에서 멈췄어요.', password ? 'password' : 'crash');
         if (kind === 'password') throw new SevenZipError(password ? '암호가 틀렸어요.' : '암호가 필요해요.', 'password');
-        if (rc >= 2 && !files.length) throw new SevenZipError(kind === 'corrupt' ? '데이터가 손상돼서 풀지 못했어요.' : `풀지 못했어요: ${out.filter(l => /ERR|Error/.test(l)).join(' ').slice(0, 200)}`, rc);
+        // 7-Zip still writes files that failed CRC/data checks: never hand those out as good.
+        if (rc >= 2) {
+          const bad = out.filter(l => /^ERR:ERROR: /.test(l)).map(l => l.replace(/^ERR:ERROR: [^:]*: ?/, '')).slice(0, 3);
+          throw new SevenZipError(kind === 'corrupt' ? `데이터가 손상돼서 풀지 못했어요${bad.length ? ` (${bad.join(', ')})` : ''}.` : `풀지 못했어요: ${out.filter(l => /ERR|Error/.test(l)).join(' ').slice(0, 200)}`, rc);
+        }
       }
       return files;
     },
@@ -108,6 +112,7 @@ export function parseList(out) {
   push();
   const mapped = entries.map((e, index) => ({
     index,
+    rawPath: e.Path || '',
     path: (e.Path || '').replace(/\\/g, '/').normalize('NFC'),
     usize: Number(e.Size || 0),
     csize: e['Packed Size'] === '' || e['Packed Size'] == null ? NaN : Number(e['Packed Size']),

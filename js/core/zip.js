@@ -185,7 +185,15 @@ export async function extractEntry(blob, e, opt = {}) {
     data = keys.decrypt(data.subarray(12));
   }
   // Allow a generous margin over the declared size; beyond that it's lying (bomb or corrupt).
-  const out = e.method === 8 ? await inflateRaw(data, e.usize + 1024) : data;
+  let out = data;
+  if (e.method === 8) {
+    try { out = await inflateRaw(data, e.usize + 1024); }
+    catch (err) {
+      if (err instanceof ZipError) throw err;
+      // ZipCrypto's 1-byte check passes for ~1/256 wrong passwords → garbage deflate data
+      throw e.encrypted ? new PasswordError('암호가 틀렸어요.') : new ZipError(`'${e.path}' 데이터가 손상됐어요.`);
+    }
+  }
   if (opt.verify !== false && crc32(out) !== e.crc) {
     throw new (e.encrypted ? PasswordError : ZipError)(e.encrypted ? '암호가 틀렸어요.' : `'${e.path}' 검사값(CRC)이 맞지 않아요. 파일이 손상됐어요.`);
   }
@@ -199,6 +207,7 @@ export async function extractEntry(blob, e, opt = {}) {
  * Always sets the UTF-8 flag for non-ASCII names unless rawName is given (tests use rawName for CP949 samples).
  */
 export async function writeZip(files) {
+  if (files.length > 65535) throw new ZipError(`파일이 ${files.length.toLocaleString()}개라 ZIP 하나에 담을 수 없어요(최대 65,535개). 나눠서 묶어 주세요.`);
   const chunks = [], central = [];
   let off = 0;
   for (const f of files) {
@@ -232,6 +241,7 @@ export async function writeZip(files) {
     cv.setUint16(28, nameBytes.length, true); cv.setUint32(42, off, true);
     central.push(cen, nameBytes);
     off += 30 + nameBytes.length + body.length;
+    if (off > 0xFFFFFFFF || f.data.length > 0xFFFFFFFF) throw new ZipError('합쳐서 4 GB가 넘어서 ZIP 하나로 묶을 수 없어요. 나눠서 묶어 주세요.');
   }
   const cd = concat(central);
   const eocd = new Uint8Array(22);

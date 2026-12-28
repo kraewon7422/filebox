@@ -1,5 +1,5 @@
 // v1 tools: archive browser (preview, pick, risk scan, passwords), unpack, repack with fixed names.
-import { defineOp, defineAnnotator, checkCancel } from './registry.js';
+import { defineOp, defineAnnotator, checkCancel, Cancelled } from './registry.js';
 import { openArchive, canOpen, setSevenZip, PasswordError } from '../core/archive.js';
 import { scanEntries } from '../core/risk.js';
 import { safePath, hasDecomposedHangul } from '../core/names.js';
@@ -40,7 +40,8 @@ function riskOf(a) {
 defineAnnotator(async it => {
   if (!canOpen(it.det) || it.det.kind !== 'archive') return;
   // Cheap for zip/tar (central directory / headers only). Others go through the worker.
-  if (it.det.ext === 'gz' && it.blob.size > 64 * 2 ** 20) return;
+  // Single-stream compressors must be fully decompressed to look inside: only do that for small ones.
+  if (['gz', 'xz', 'bz2', 'zst', 'lzma', 'z'].includes(it.det.ext) && it.blob.size > 8 * 2 ** 20) return;
   let a;
   try { a = await openArchive(it.blob, it.det, { name: it.name }); }
   catch (e) {
@@ -60,6 +61,33 @@ defineAnnotator(async it => {
   it.meta = { ...(it.meta || {}), repaired, risk: r.level, files: r.totals.files };
 });
 
+/** Turn entry paths into safe, unique output names. */
+function uniqueNames(entries, prefix = '') {
+  const used = new Set();
+  return entries.map(e => {
+    const base = prefix + (safePath(e.path) || 'file');
+    let path = base;
+    for (let n = 2; used.has(path.toLowerCase()); n++) path = base.replace(/(\.[^./]+)?$/, ` (${n})$1`);
+    used.add(path.toLowerCase());
+    return path;
+  });
+}
+
+const MAX_TOTAL = 2 * 2 ** 30;
+/** Archive-level bomb checks that per-entry flags can't express. Throws a plain explanation. */
+function guardArchive(a, pick) {
+  if (a.overlaps > 0) throw new Error('같은 데이터를 여러 파일이 겹쳐 쓰는 압축 폭탄이라 풀지 않았어요.');
+  const total = pick.reduce((s, e) => s + (e.usize || 0), 0);
+  if (total > MAX_TOTAL) throw new Error(`다 풀면 ${(total / 2 ** 30).toFixed(1)} GB라 브라우저 메모리를 넘어요. '직접 고르기'로 필요한 것만 꺼내세요.`);
+}
+
+/** Make ctx.signal stop the 7-Zip worker too. */
+function wireCancel(ctx) {
+  ctx.signal?.addEventListener('abort', () => sevenZipClient.abort(), { once: true });
+}
+
+const fileEntries = (a, r, skipDanger) => a.entries.filter(e => !e.isDir && !e.isLink && !(skipDanger && r.perEntry.get(e.path)?.level === 'danger'));
+
 /* ───────── unpack everything (recipe-friendly) ───────── */
 defineOp({
   id: 'unpack', group: '압축', title: '압축 풀기',
@@ -72,15 +100,18 @@ defineOp({
   ],
   async view(items, ctx) { return browse(items[0], ctx); },
   async run(items, p, ctx) {
+    wireCancel(ctx);
     const out = [];
     for (const it of items) {
       checkCancel(ctx.signal);
       const a = await openItem(it, ctx, p.password || undefined);
       const r = riskOf(a);
-      const pick = a.entries.filter(e => !e.isDir && !(p.skipDanger && r.perEntry.get(e.path)?.level === 'danger'));
+      const pick = fileEntries(a, r, p.skipDanger);
+      guardArchive(a, pick);
       const prefix = items.length > 1 ? `${splitName(it.name).stem}/` : '';
       const files = await extractWithPassword(a, pick, p.password || a.password, ctx, (done) => ctx.progress(done / pick.length, `${it.name} 푸는 중 (${done}/${pick.length})`));
-      for (const e of pick) out.push({ name: prefix + (safePath(e.path) || 'file'), blob: new Blob([files.get(e)]) });
+      const names = uniqueNames(pick, prefix);
+      pick.forEach((e, i) => out.push({ name: names[i], blob: new Blob([files.get(e)]) }));
       const skipped = a.entries.filter(e => !e.isDir).length - pick.length;
       if (skipped) ctx.log(`${it.name}: 위험한 파일 ${skipped}개는 빼고 풀었어요.`);
     }
@@ -95,10 +126,11 @@ async function extractWithPassword(a, entries, password, ctx, onProgress) {
   for (let tries = 0; ; tries++) {
     let done = 0;
     try {
-      const m = await a.extractMany(entries, { password: pw, onEach: () => onProgress?.(++done) });
+      const m = await a.extractMany(entries, { password: pw, onEach: () => { checkCancel(ctx.signal); onProgress?.(++done); } });
       a.password = pw;
       return m;
     } catch (e) {
+      if (ctx.signal?.aborted) throw new Cancelled();
       if (!(e instanceof PasswordError) || tries > 4) throw e;
       pw = await ctx.ask(tries || pw ? '암호가 틀렸어요. 다시 넣어 주세요.' : '암호가 걸린 파일이 있어요. 암호를 넣어 주세요.');
       if (pw == null) throw e;
@@ -117,18 +149,15 @@ defineOp({
     { key: 'password', label: '원본 암호 (있으면)', type: 'password', default: '' },
   ],
   async run([it], p, ctx) {
+    wireCancel(ctx);
     const a = await openItem(it, ctx, p.password || undefined);
     const r = riskOf(a);
-    const pick = a.entries.filter(e => !e.isDir && !(p.skipDanger && r.perEntry.get(e.path)?.level === 'danger'));
+    const pick = fileEntries(a, r, p.skipDanger);
+    guardArchive(a, pick);
     const files = await extractWithPassword(a, pick, p.password || a.password, ctx, d => ctx.progress(d / pick.length * 0.7, `푸는 중 ${d}/${pick.length}`));
     ctx.progress(0.8, 'ZIP으로 묶는 중');
-    const used = new Set();
-    const list = pick.map(e => {
-      let path = safePath(e.path) || 'file';
-      for (let n = 2; used.has(path); n++) path = safePath(e.path).replace(/(\.[^./]+)?$/, ` (${n})$1`);
-      used.add(path);
-      return { path, data: files.get(e) };
-    });
+    const names = uniqueNames(pick);
+    const list = pick.map((e, i) => ({ path: names[i], data: files.get(e) }));
     const z = await writeZip(list);
     const fixed = a.entries.filter(e => e.repaired).length;
     return [{ name: `${splitName(it.name).stem} (이름 고침).zip`, blob: new Blob([z], { type: 'application/zip' }), note: fixed ? `이름 ${fixed}개 고침` : 'UTF-8 ZIP' }];
@@ -141,12 +170,14 @@ const showBidi = s => s.replace(/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/g, c =
 /* ───────── the archive browser sheet ───────── */
 async function browse(it, ctx) {
   const { body, close } = ctx.sheet(`${it.name} — 압축 안 보기`);
+  wireCancel(ctx);
   body.append(h('p.hint', '목록을 읽는 중…'));
   let a;
   try { a = await openItem(it, ctx); }
   catch (e) { body.replaceChildren(h('p.flag.danger', e.message)); return; }
   const r = riskOf(a);
-  const files = a.entries.filter(e => !e.isDir);
+  const files = a.entries.filter(e => !e.isDir && !e.isLink);
+  let peekSeq = 0;
   const sel = new Set(files.filter(e => r.perEntry.get(e.path)?.level !== 'danger'));
   let filter = '';
 
@@ -209,16 +240,19 @@ async function browse(it, ctx) {
       h('button.icon-btn', { type: 'button', title: '미리보기', 'aria-label': `${e.path} 미리보기`, onclick: () => peek(e) }, icon('eye')));
   }
   async function peek(e) {
+    const my = ++peekSeq;
+    const stale = () => my !== peekSeq;
     pv.replaceChildren(h('p.hint', `${e.path} 꺼내는 중…`));
     if (e.usize > 80 * 2 ** 20) { pv.replaceChildren(h('p.hint', '80 MB가 넘는 파일은 꺼낸 다음 작업대에서 보세요.')); return; }
     try {
       const m = await extractWithPassword(a, [e], a.password, ctx);
+      if (stale()) return;
       const blob = new Blob([m.get(e)]);
       const name = splitName(e.path).base;
       const det = await detect(blob, name);
       pv.replaceChildren(h('h3.apv-title', name), h('p.hint', `${det.label} · ${humanSize(blob.size)}`));
       await renderPreview({ name, blob, det }, pv);
-    } catch (err) { pv.replaceChildren(h('p.flag.danger', err.message)); }
+    } catch (err) { if (!stale()) pv.replaceChildren(h('p.flag.danger', err.message)); }
   }
   async function takeOut(asZip = false) {
     const pick = files.filter(e => sel.has(e));
@@ -229,12 +263,15 @@ async function browse(it, ctx) {
     out1.disabled = out2.disabled = true;
     ctx.progress(0, '꺼내는 중…');
     try {
+      guardArchive(a, pick);
       const m = await extractWithPassword(a, pick, a.password, ctx, d => ctx.progress(d / pick.length, `꺼내는 중 ${d}/${pick.length}`));
       if (asZip) {
-        const z = await writeZip(pick.map(e => ({ path: safePath(e.path) || 'file', data: m.get(e) })));
+        const names = uniqueNames(pick);
+        const z = await writeZip(pick.map((e, i) => ({ path: names[i], data: m.get(e) })));
         downloadBlob(new Blob([z], { type: 'application/zip' }), `${splitName(it.name).stem} (고른 것).zip`);
       } else {
-        await ctx.add(pick.map(e => ({ name: safePath(e.path) || 'file', blob: new Blob([m.get(e)]) })), it.name);
+        const names = uniqueNames(pick);
+        await ctx.add(pick.map((e, i) => ({ name: names[i], blob: new Blob([m.get(e)]) })), it.name);
         close();
       }
       ctx.log(`${it.name}: ${pick.length}개 꺼냄`, 'ok');

@@ -61,6 +61,20 @@ export default async function ({ browser, test, eq, ok }) {
       await answer(page, 'password');
       ok((await p2).length >= 1, 'aes zip extracted');
     });
+    await test(`${tag}: password prompt accepts Enter (review#1)`, async () => {
+      // fresh item (the first one remembers the password it was given)
+      const id = await page.evaluate(async () => {
+        const src = window.filebox.state.items.find(i => i.name === 'zip-password-1234.zip');
+        const [it] = await window.filebox.addFiles([{ name: 'pw-copy.zip', blob: src.blob }]);
+        return it.id;
+      });
+      const p = page.evaluate(id => window.filebox.runOp('unpack', [id], {}).then(a => a.map(i => i.name)), id);
+      await page.waitForSelector('#ask[open]');
+      await page.focus('#askInput');
+      await page.keyboard.type('1234');
+      await page.keyboard.press('Enter');
+      eq((await p).sort(), ['open.txt', '비밀.txt']);
+    });
     await test(`${tag}: header-encrypted 7z asks before listing`, async () => {
       const id = await idOf(page, 'sample-7z-enc-header-12345678.7z');
       const p = page.evaluate(id => window.filebox.runOp('unpack', [id], {}).then(a => a.map(i => i.name)), id);

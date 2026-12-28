@@ -28,7 +28,8 @@ export function scanEntries(entries, meta = {}) {
     files++;
     usize += e.usize || 0; csize += e.csize || 0;
     const p = e.path;
-    const { base } = splitName(p);
+    // Windows drops trailing dots/spaces: "a.jpg.exe." becomes a real .exe
+    const base = splitName(p).base.replace(/[. ]+$/, '');
     const parts = base.toLowerCase().split('.');
     const last = parts.length > 1 ? parts[parts.length - 1] : '';
     if (/(^|\/)\.\.(\/|$)/.test(p) || /^([A-Za-z]:|\/|\\\\)/.test(p)) { flag(e, 'danger', '압축 밖 폴더로 빠져나가는 경로(zip slip)'); traversal++; }
@@ -41,6 +42,7 @@ export function scanEntries(entries, meta = {}) {
     }
     if (/\s{5,}\.[a-z0-9]+$/i.test(base)) flag(e, 'danger', '공백으로 진짜 확장자를 숨긴 이름');
     if (ARCHIVE.has(last)) nested++;
+    if (e.isLink) flag(e, 'info', `링크(${e.linkTarget || '?'}) — 내용 없이 건너뛰어요`);
     if (e.encrypted) encrypted++;
     const ratio = e.csize > 0 ? e.usize / e.csize : 0;
     if (ratio > 1000 && e.usize > 50 * 2 ** 20) flag(e, 'danger', `압축률 ${Math.round(ratio)}배 — 압축 폭탄 의심`);

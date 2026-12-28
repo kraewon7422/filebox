@@ -185,7 +185,7 @@ export function fixMojibake(s) {
 export function safePath(p) {
   const parts = p.replace(/\\/g, '/').split('/')
     .filter(x => !/^[A-Za-z]:$/.test(x.trim()))
-    .map(x => x.replace(/[\x00-\x1F\u202A-\u202E\u2066-\u2069]/g, '').replace(/[<>:"|?*]/g, '_').trim())
+    .map(x => x.replace(/[\x00-\x1F\u202A-\u202E\u2066-\u2069]/g, '').replace(/[<>:"|?*]/g, '_').trim().replace(/[. ]+$/, ''))
     .filter(x => x && x !== '.' && x !== '..');
   return parts.join('/');
 }

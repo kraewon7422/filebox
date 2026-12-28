@@ -202,6 +202,7 @@ async function runOp(op, items, params, { quiet = false } = {}) {
 async function runView(op, items) {
   const ctrl = new AbortController();
   const ctx = makeCtx(op, ctrl);
+  $('#cancelBtn').onclick = () => ctrl.abort();
   try { await op.view(items, ctx); }
   catch (e) { console.error(e); log(`${op.title}: ${e.message}`, 'err'); toast(e.message, 'err'); }
   finally { if (!state.running) $('#progress').hidden = true; }

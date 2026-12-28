@@ -3,7 +3,7 @@ import { defineOp, all, checkCancel } from './registry.js';
 import { extMismatch, KIND_LABEL } from '../core/detect.js';
 import { humanSize, sha256Hex, withExt, readAt } from '../core/bytes.js';
 import { writeZip } from '../core/zip.js';
-import { h, readText } from '../ui.js';
+import { h, readText, previewUrl } from '../ui.js';
 
 defineOp({
   id: 'inspect', group: '살펴보기', title: '파일 탐정 · 미리보기',
@@ -34,7 +34,7 @@ export const PREVIEWERS = [];
 export async function renderPreview(it, el) {
   const d = it.det;
   for (const p of PREVIEWERS) if (p.accepts(it)) return p.render(it, el);
-  const url = () => URL.createObjectURL(new Blob([it.blob], { type: d.mime }));
+  const url = () => previewUrl(new Blob([it.blob], { type: d.mime }));
   if (d.kind === 'image' && ['png', 'jpg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif'].includes(d.ext)) {
     el.append(h('img', { src: url(), alt: it.name }));
   } else if (d.kind === 'video' && ['mp4', 'webm', 'mov', 'ogv', 'mkv'].includes(d.ext)) {

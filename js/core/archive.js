@@ -68,12 +68,13 @@ async function zipArchive(blob, name) {
         const paths = hard.map(e => {
           const s = sevenEntries[idx.get(e)];
           if (!s || s.usize !== e.usize) throw new ArchiveError(`'${e.path}' 위치를 맞추지 못했어요.`);
-          return s.path;
+          return s.rawPath ?? s.path;
         });
         const files = await sevenExtract(blob, name || 'a.zip', opt.password, paths);
-        const byPath = new Map(files.map(f => [f.path, f.data]));
+        const k = p => safePath(p.replace(/\\/g, '/'));
+        const byPath = new Map(files.map(f => [k(f.path), f.data]));
         hard.forEach((e, i) => {
-          const d = byPath.get(paths[i]);
+          const d = byPath.get(k(paths[i]));
           if (!d) throw new ArchiveError(`'${e.path}'을(를) 풀지 못했어요.`);
           out.set(e, d);
         });
@@ -110,7 +111,13 @@ async function gzArchive(blob, name) {
     while (p < head.length && head[p]) p++;
     if (p > s) origName = decodeName(head.subarray(s, p)).name;
   }
-  const inflated = await gunzip(blob);
+  let inflated;
+  try { inflated = await gunzip(blob, 2 * 2 ** 30); }
+  catch (e) {
+    // multi-member or zero-padded .gz: the platform decoder rejects trailing data, 7-Zip doesn't
+    if (sevenZip && !/폭탄/.test(e.message)) return sevenArchive(blob, name || 'file.gz');
+    throw e;
+  }
   const inner = new Blob([inflated]);
   if (await isTar(inner)) return tarArchive(inner, 'tar.gz');
   const path = origName || stripExt(name, /\.t?gz$/i) || 'file';
@@ -187,12 +194,13 @@ async function sevenArchive(blob, name, password) {
     async extractMany(sel, opt = {}) {
       const want = sel.filter(e => !e.isDir);
       const all = want.length === entries.filter(e => !e.isDir).length;
-      const files = await sevenExtract(blob, name, opt.password ?? password, all ? null : want.map(e => e.path));
-      const key = p => safePath(p.normalize('NFC'));
+      const files = await sevenExtract(blob, name, opt.password ?? password, all ? null : want.map(e => e.rawPath ?? e.path));
+      // Match on the raw (un-normalized) names 7-Zip wrote; NFC only for display.
+      const key = p => safePath(p.replace(/\\/g, '/'));
       const byPath = new Map(files.map(f => [key(f.path), f.data]));
       const out = new Map();
       for (const e of want) {
-        const d = byPath.get(key(e.path));
+        const d = byPath.get(key(e.rawPath ?? e.path));
         if (!d && e.usize > 0) throw new ArchiveError(`'${e.path}'을(를) 풀지 못했어요.`);
         out.set(e, d || new Uint8Array(0));
         opt.onEach?.(e);

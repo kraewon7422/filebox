@@ -1,31 +1,49 @@
-// Offline support. App files: network-first (so updates land), falling back to cache.
-// vendor/ (big engines): cache-first, stored the first time a tool needs them.
-const VERSION = 'filebox-v0';
-const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'icon.svg',
-  'vendor/fonts/Pretendard-Regular.woff2', 'vendor/fonts/Pretendard-SemiBold.woff2', 'vendor/fonts/Pretendard-Bold.woff2'];
+// Offline support.
+// - App files (APP list): precached at install, then network-first so updates land.
+// - vendor/ engines: cache-first, stored the first time a tool needs them (versioned cache).
+// tests/unit-sw.mjs fails if a js/ file is missing from APP — keep the list complete.
+const VERSION = 'filebox-app-v2';
+const VENDOR = 'filebox-vendor-v1';
+const APP = [
+  './', 'index.html', 'app.css', 'manifest.webmanifest', 'icon.svg',
+  'js/app.js', 'js/ui.js',
+  'js/core/archive.js', 'js/core/bytes.js', 'js/core/cfb.js', 'js/core/detect.js', 'js/core/names.js',
+  'js/core/risk.js', 'js/core/sevenzip-engine.js', 'js/core/tar.js', 'js/core/zip.js',
+  'js/lib/sevenzip-client.js',
+  'js/ops/archive.js', 'js/ops/basic.js', 'js/ops/index.js', 'js/ops/registry.js',
+  'js/workers/sevenzip.worker.js',
+];
+const FONTS = ['vendor/fonts/Pretendard-Regular.woff2', 'vendor/fonts/Pretendard-SemiBold.woff2', 'vendor/fonts/Pretendard-Bold.woff2'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(Promise.all([
+    caches.open(VERSION).then(c => c.addAll(APP)),
+    caches.open(VENDOR).then(c => c.addAll(FONTS)),
+  ]).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('filebox-') && k !== VERSION && k !== 'filebox-vendor').map(k => caches.delete(k))))
+  e.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('filebox-') && k !== VERSION && k !== VENDOR).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  const req = e.request;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.includes('/vendor/')) {
-    e.respondWith(caches.open('filebox-vendor').then(async c => {
-      const hit = await c.match(e.request);
-      if (hit) return hit;
-      const res = await fetch(e.request);
-      if (res.ok && res.status === 200) c.put(e.request, res.clone());
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res.status === 200) { const copy = res.clone(); caches.open(VENDOR).then(c => c.put(req, copy)); }
       return res;
-    }));
+    })));
     return;
   }
-  e.respondWith(fetch(e.request).then(res => {
-    if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(e.request, copy)); }
+  e.respondWith(fetch(req).then(res => {
+    if (res.status === 200) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
     return res;
-  }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
+  }).catch(async () => {
+    const hit = await caches.match(req, { ignoreSearch: true });
+    if (hit) return hit;
+    if (req.mode === 'navigate') return caches.match('index.html');
+    return Response.error();
+  }));
 });

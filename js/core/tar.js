@@ -28,6 +28,7 @@ export async function readTar(blob) {
     const h = await readAt(blob, off, 512);
     if (h.every(x => x === 0)) break;
     const size = oct(h, 124, 12);
+    if (!Number.isFinite(size) || size < 0) throw new Error('TAR 헤더가 손상됐어요.');
     const type = String.fromCharCode(h[156] || 48);
     const dataOff = off + 512;
     const next = dataOff + Math.ceil(size / 512) * 512;

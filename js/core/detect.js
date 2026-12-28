@@ -18,6 +18,13 @@ export const normExt = e => { e = (e || '').toLowerCase(); return ALIAS[e] || e;
 
 /** Extensions that a detected type is happy to be called (zip-based formats accept "zip" too). */
 const OK_EXTS = {
+  docx: ['docx', 'docm', 'dotx', 'dotm'],
+  xlsx: ['xlsx', 'xlsm', 'xltx', 'xltm', 'xlam'],
+  pptx: ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm'],
+  wmv: ['wmv', 'wma', 'asf'],
+  ar: ['ar', 'deb', 'a', 'lib'],
+  pdf: ['pdf', 'ai'],
+  jar: ['jar', 'war', 'ear'],
   zip: ['zip', 'jar', 'apk', 'xpi', 'whl', 'nupkg', 'ipa', 'crx', 'vsix', 'aar', 'cbz', 'kmz', 'sb3', 'egg-zip'],
   txt: ['txt', 'md', 'csv', 'tsv', 'log', 'ini', 'cfg', 'conf', 'yaml', 'toml', 'js', 'mjs', 'ts', 'py', 'java', 'c', 'h', 'cpp', 'cs', 'css', 'sql', 'r', 'sh', 'bat', 'ps1', 'srt', 'vtt', 'smi', 'json', 'xml', 'html', 'svg', 'tex', 'rs', 'go', 'kt', 'swift', 'gitignore', 'env', 'lrc'],
   xml: ['xml', 'svg', 'html', 'xhtml', 'rss', 'plist', 'gpx', 'kml', 'xsl', 'xaml', 'csproj'],
@@ -277,6 +284,7 @@ export function extMismatch(name, det) {
   if (want === 'gz' && /^(tgz|tar\.gz|svgz|emz)$/.test(actual)) return null;
   if (want === 'zip' && det.label.includes('확장')) return null;
   if (want === 'exe' && OK_EXTS.exe.includes(actual)) return null;
+  if (want === 'txt' && OK_EXTS.txt.includes(actual)) return null;
   if (want === 'dll' && OK_EXTS.exe.includes(actual)) return null;
   if (want === 'mp3' && actual === 'mp3') return null;
   return { expected: want, actual: actual || '(없음)' };

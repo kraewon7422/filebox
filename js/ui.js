@@ -52,9 +52,24 @@ export function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 
+/** Object URLs made for previews; revoked when the sheet closes. */
+const sheetUrls = [];
+export function previewUrl(blob) { const u = URL.createObjectURL(blob); sheetUrls.push(u); return u; }
+let sheetWired = false;
+function wireSheet(d) {
+  if (sheetWired) return;
+  sheetWired = true;
+  d.addEventListener('close', () => {
+    // stop media, free memory
+    document.getElementById('sheetBody').replaceChildren();
+    while (sheetUrls.length) URL.revokeObjectURL(sheetUrls.pop());
+  });
+}
+
 /** Open the big sheet dialog; returns {body, close, dialog}. */
 export function openSheet(title) {
   const d = document.getElementById('sheet');
+  wireSheet(d);
   document.getElementById('sheetTitle').textContent = title;
   const body = document.getElementById('sheetBody');
   body.replaceChildren();
@@ -74,6 +89,7 @@ export function ask(message, { label = '암호', type = 'password', value = '' }
   return new Promise(res => {
     d.addEventListener('close', () => res(d.returnValue === 'ok' ? inp.value : null), { once: true });
     d.returnValue = '';
+    document.getElementById('askCancel').onclick = () => d.close('cancel');
     d.showModal();
     inp.focus();
   });
