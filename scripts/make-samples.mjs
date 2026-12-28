@@ -252,6 +252,7 @@ open(out + '/single.txt.bz2', 'wb').write(bz2.compress(data))
 
 // ── images (Pillow) ──
 execFileSync('python', [join(root, 'scripts', 'make_images.py'), out], { stdio: 'inherit' });
+execFileSync('python', [join(root, 'scripts', 'make_media.py'), out], { stdio: 'inherit' }); // needs opencv-python
 
 // ── v4: made-up personal information as a text PDF and as an image-only "scan" ──
 {

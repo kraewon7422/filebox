@@ -1,0 +1,150 @@
+// v5: media tools on ffmpeg.wasm: sound out of a video, video and sound conversion, GIF from a video.
+import { defineOp, all, isKind, checkCancel } from './registry.js';
+import { splitName, humanSize } from '../core/bytes.js';
+import { t } from '../i18n.js';
+
+const lazy = () => import('../lib/ffmpeg.js');
+const isVideo = isKind('video');
+const isAudio = isKind('audio');
+const stem = it => splitName(it.name).stem;
+const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', mp4: 'video/mp4', webm: 'video/webm', gif: 'image/gif' };
+
+/** Result name: "clip.mov" → "clip.mp4"; the same type gets a suffix so it never looks like the original. */
+const outName = (it, ext) => `${stem(it)}${splitName(it.name).ext.toLowerCase() === ext ? t('_변환') : ''}.${ext}`;
+
+const fmtTime = s => {
+  if (s == null) return '?';
+  const r = Math.round(s);
+  return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
+};
+
+/**
+ * Convert one item: write it into the engine once, read its streams, let `plan(info)` decide the command
+ * ({ before: args before -i, args: args after it, ext, name, note }), run it and return a result item.
+ */
+async function convert(it, ctx, plan) {
+  const F = await lazy();
+  if (it.blob.size > F.MAX_INPUT) throw new Error(t('{0}: 파일이 너무 커요 (최대 {1}).', { 0: it.name, 1: humanSize(F.MAX_INPUT) }));
+  ctx.progress(null, t('{0}: 영상 엔진 준비 중…', { 0: it.name }));
+  const inName = `in.${(it.det?.ext || 'bin').replace(/[^a-z0-9]/gi, '') || 'bin'}`;
+  const data = new Uint8Array(await it.blob.arrayBuffer());
+  return F.session([{ name: inName, data }], async ({ exec, read }) => {
+    const info = await F.probeIn(exec, inName);
+    const p = plan(info, F);
+    checkCancel(ctx.signal);
+    const out = `out.${p.ext}`;
+    const label = t('{0}: 변환 중', { 0: it.name });
+    ctx.progress(0, label);
+    await exec([...(p.before || []), '-i', inName, ...p.args, '-y', out], { onProgress: f => ctx.progress(f, label) });
+    const bytes = await read(out);
+    if (!bytes?.length) throw F.userError(t('{0}: 결과 파일이 비어 있어요.', { 0: it.name }));
+    return { name: p.name || outName(it, p.ext), blob: new Blob([bytes], { type: MIME[p.ext] || 'application/octet-stream' }), note: p.note ?? fmtTime(info.duration) };
+  }, { signal: ctx.signal });
+}
+
+const AUDIO_ARGS = {
+  mp3: kb => ['-c:a', 'libmp3lame', '-b:a', `${kb}k`],
+  m4a: kb => ['-c:a', 'aac', '-b:a', `${kb}k`, '-movflags', '+faststart'],
+  // Vorbis takes a quality level, not a bit rate (a fixed rate fails for low-rate mono sound)
+  ogg: kb => ['-c:a', 'libvorbis', '-q:a', String({ 128: 4, 192: 6, 320: 9 }[kb] ?? 6)],
+  wav: () => ['-c:a', 'pcm_s16le'],
+  flac: () => ['-c:a', 'flac'],
+};
+const BITRATE = { key: 'kbps', label: '음질 (kbps)', type: 'select', default: '192', options: [['128', '128 (작게)'], ['192', '192 (보통)'], ['320', '320 (높게)']], help: 'WAV, FLAC은 무손실이라 적용 안 됨' };
+
+function soundOp({ id, title, desc, accepts, suggest, formats, noSound }) {
+  defineOp({
+    id, group: '미디어', icon: 'music', title, desc, accepts, suggest,
+    params: [{ key: 'format', label: '형식', type: 'select', default: 'mp3', options: formats }, BITRATE],
+    async run(items, params, ctx) {
+      const outs = [];
+      for (const it of items) {
+        outs.push(await convert(it, ctx, (info, F) => {
+          if (!info.audio) throw F.userError(t(noSound, { 0: it.name }));
+          return { ext: params.format, args: ['-vn', '-map', '0:a:0', ...AUDIO_ARGS[params.format](params.kbps)] };
+        }));
+      }
+      return outs;
+    },
+  });
+}
+
+soundOp({
+  id: 'audio-extract', title: '소리 추출', desc: '영상에서 소리만 꺼내 MP3, M4A, WAV로',
+  accepts: items => all(items, isVideo), suggest: items => items.some(isVideo),
+  formats: [['mp3', 'MP3'], ['m4a', 'M4A (AAC)'], ['wav', 'WAV (무손실)'], ['ogg', 'OGG']],
+  noSound: '{0}: 소리가 없는 영상이에요.',
+});
+soundOp({
+  id: 'audio-convert', title: '소리 변환', desc: 'MP3, M4A, WAV, OGG, FLAC 사이 변환',
+  accepts: items => all(items, isAudio), suggest: items => items.some(isAudio),
+  formats: [['mp3', 'MP3'], ['m4a', 'M4A (AAC)'], ['wav', 'WAV (무손실)'], ['flac', 'FLAC (무손실, 작게)'], ['ogg', 'OGG']],
+  noSound: '{0}: 소리를 찾지 못했어요.',
+});
+
+const CRF = { mp4: { high: 20, normal: 24, small: 30 }, webm: { high: 12, normal: 24, small: 36 } };
+
+/** Scale filter: "720p" means the short side (a portrait phone video becomes 720 wide); never upscale. */
+export function scaleFor(v, target) {
+  const short = Math.min(v.width, v.height);
+  if (!target || short <= target) return 'scale=trunc(iw/2)*2:trunc(ih/2)*2'; // H.264 needs even sizes
+  return v.height <= v.width ? `scale=-2:${target}` : `scale=${target}:-2`;
+}
+
+defineOp({
+  id: 'video-convert', group: '미디어', icon: 'film', title: '영상 변환',
+  desc: 'MOV, AVI, MKV 등을 MP4나 WebM으로. 크기 줄이기',
+  accepts: items => all(items, isVideo),
+  params: [
+    { key: 'format', label: '형식', type: 'select', default: 'mp4', options: [['mp4', 'MP4 (H.264, 어디서나 재생)'], ['webm', 'WebM (VP8)']] },
+    { key: 'height', label: '화면 크기', type: 'select', default: '0', options: [['0', '그대로'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']], help: '원본보다 크게 만들지는 않음' },
+    { key: 'quality', label: '화질', type: 'select', default: 'normal', options: [['high', '높게 (파일 큼)'], ['normal', '보통'], ['small', '작게 (파일 작음)']] },
+    { key: 'mute', label: '소리 빼기', type: 'checkbox', default: false },
+  ],
+  async run(items, params, ctx) {
+    const outs = [];
+    for (const it of items) {
+      outs.push(await convert(it, ctx, (info, F) => {
+        if (!info.video) throw F.userError(t('{0}: 영상을 찾지 못했어요.', { 0: it.name }));
+        const crf = CRF[params.format][params.quality] ?? CRF[params.format].normal;
+        const sound = info.audio && !params.mute;
+        const v = params.format === 'mp4'
+          ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart']
+          : ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-crf', String(crf), '-b:v', '2M'];
+        const a = !sound ? ['-an'] : params.format === 'mp4' ? ['-c:a', 'aac', '-b:a', '128k'] : ['-c:a', 'libvorbis', '-q:a', '4'];
+        // 0:V = a real video stream, never cover art
+        return { ext: params.format, args: ['-map', '0:V:0', ...(sound ? ['-map', '0:a:0'] : []), '-vf', scaleFor(info.video, +params.height), ...v, ...a] };
+      }));
+    }
+    return outs;
+  },
+});
+
+defineOp({
+  id: 'make-gif', group: '미디어', icon: 'gif', title: 'GIF 만들기',
+  desc: '영상의 한 구간을 움직이는 그림으로',
+  accepts: items => all(items, isVideo),
+  params: [
+    { key: 'start', label: '시작 (초 또는 분:초)', type: 'text', default: '0' },
+    { key: 'length', label: '길이 (초, 최대 20)', type: 'number', default: 4, min: 0.5, max: 20, step: 0.5 },
+    { key: 'width', label: '가로 크기 (px)', type: 'select', default: '480', options: [['320', '320'], ['480', '480'], ['640', '640']] },
+    { key: 'fps', label: '초당 장면', type: 'select', default: '12', options: [['8', '8'], ['12', '12'], ['15', '15']] },
+  ],
+  async run(items, params, ctx) {
+    const F = await lazy();
+    const start = F.parseTime(params.start) || 0;
+    const len = Math.min(20, Math.max(0.5, +params.length || 4));
+    const outs = [];
+    for (const it of items) {
+      outs.push(await convert(it, ctx, info => {
+        if (!info.video) throw F.userError(t('{0}: 영상을 찾지 못했어요.', { 0: it.name }));
+        if (info.duration != null && start >= info.duration) throw F.userError(t('{0}: 시작 시간이 영상 길이({1})보다 길어요.', { 0: it.name, 1: fmtTime(info.duration) }));
+        const w = Math.min(+params.width || 480, info.video.width || 4096);
+        const vf = `fps=${+params.fps || 12},scale=${w}:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`;
+        // -ss/-t before -i: only the chosen part is decoded (the palette waits for the end of its input)
+        return { before: ['-ss', String(start), '-t', String(len)], args: ['-map', '0:V:0', '-an', '-vf', vf, '-loop', '0'], ext: 'gif', name: `${stem(it)}.gif`, note: t('{0}초', { 0: len }) };
+      }));
+    }
+    return outs;
+  },
+});

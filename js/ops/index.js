@@ -5,3 +5,4 @@ import './docs.js';
 import './pdf.js';
 import './images.js';
 import './privacy.js';
+import './media.js';

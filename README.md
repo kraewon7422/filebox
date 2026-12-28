@@ -15,7 +15,7 @@
 | 도구 | 확인한 버전 | 용도 |
 |---|---|---|
 | Node.js | 24 | 라이브러리 설치, `vendor/` 만들기, 테스트 |
-| Python + Pillow | 3.14 + Pillow 12 | 테스트용 샘플 파일 만들기, 로컬 서버 |
+| Python + Pillow + OpenCV | 3.14 + Pillow 12 + opencv-python 4 | 테스트용 샘플 파일 만들기 (그림, 짧은 영상), 로컬 서버 |
 | Google Chrome | 설치된 것 | 브라우저 테스트 (puppeteer-core가 사용) |
 
 ```
