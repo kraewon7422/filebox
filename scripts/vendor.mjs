@@ -41,7 +41,10 @@ const FILES = [
   ['tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'tesseract/core/tesseract-core-simd-lstm.wasm.js'],
   ['tesseract.js-core/tesseract-core-lstm.wasm', 'tesseract/core/tesseract-core-lstm.wasm'],
   ['tesseract.js-core/tesseract-core-simd-lstm.wasm', 'tesseract/core/tesseract-core-simd-lstm.wasm'],
+  ['tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract/core/tesseract-core-relaxedsimd-lstm.wasm.js'],
+  ['tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm', 'tesseract/core/tesseract-core-relaxedsimd-lstm.wasm'],
   ['@tesseract.js-data/kor/4.0.0_best_int/kor.traineddata.gz', 'tesseract/lang/kor.traineddata.gz'],
+  ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'tesseract/lang/eng.traineddata.gz'],
   // media
   ['@ffmpeg/ffmpeg/dist/esm', 'ffmpeg/ffmpeg'],
   ['@ffmpeg/util/dist/esm', 'ffmpeg/util'],

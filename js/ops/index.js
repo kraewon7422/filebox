@@ -4,3 +4,4 @@ import './archive.js';
 import './docs.js';
 import './pdf.js';
 import './images.js';
+import './privacy.js';

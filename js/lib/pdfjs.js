@@ -82,3 +82,50 @@ export async function pdfText(bytes, onPage) {
   } finally { closePdf(doc); }
   return pages;
 }
+
+/**
+ * Text of page n with where each piece sits, in fractions of the shown page (0-1, top-left origin):
+ * { text, segs: [{ start, end, box: {x0, y0, x1, y1} }] }. Horizontal text only; good enough to find
+ * and cover personal information. Lines are joined with "\n".
+ */
+export async function pageTextSegments(doc, n) {
+  const m = await pdfjs();
+  const page = await doc.getPage(n);
+  const vp = page.getViewport({ scale: 1 });
+  const tc = await page.getTextContent();
+  let text = '', lastY = null;
+  const segs = [];
+  for (const it of tc.items) {
+    if (typeof it.str !== 'string') continue;
+    const tx = m.Util.transform(vp.transform, it.transform);
+    const x = tx[4], y = tx[5];
+    const fh = Math.hypot(tx[2], tx[3]) || it.height || 10;
+    if (lastY !== null && Math.abs(y - lastY) > fh * 0.5 && !text.endsWith('\n')) text += '\n';
+    if (it.str) {
+      const w = (it.width || 0) * vp.scale || fh * 0.6 * it.str.length;
+      // rotated or vertical text: the box is the bounding box of the item's four corners, and a find in it
+      // covers the whole item (letters do not run left to right there)
+      const rot = Math.abs(tx[1]) > fh * 0.05 || Math.abs(tx[2]) > fh * 0.05;
+      let box;
+      if (rot) {
+        const ux = tx[0] / (Math.hypot(tx[0], tx[1]) || 1), uy = tx[1] / (Math.hypot(tx[0], tx[1]) || 1); // along the text
+        const vx = -tx[2] / (Math.hypot(tx[2], tx[3]) || 1), vy = -tx[3] / (Math.hypot(tx[2], tx[3]) || 1); // up
+        const pts = [[0, -0.25], [w, -0.25], [0, 1], [w, 1]].map(([a, b]) => [x + ux * a + vx * fh * b, y + uy * a + vy * fh * b]);
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        box = { x0: Math.min(...xs) / vp.width, y0: Math.min(...ys) / vp.height, x1: Math.max(...xs) / vp.width, y1: Math.max(...ys) / vp.height };
+      } else {
+        box = { x0: x / vp.width, y0: (y - fh) / vp.height, x1: (x + w) / vp.width, y1: (y + fh * 0.25) / vp.height };
+      }
+      // text wholly outside the visible page is never shown: leave it out (and out of any new text layer)
+      if (box.x1 > 0 && box.y1 > 0 && box.x0 < 1 && box.y0 < 1) {
+        segs.push({ start: text.length, end: text.length + it.str.length, box, rot });
+      }
+      text += it.str;
+    }
+    lastY = y;
+    if (it.hasEOL) { text += '\n'; lastY = null; }
+  }
+  page.cleanup();
+  return { text, segs };
+}
+

@@ -55,4 +55,8 @@ SOFTWARE.
 | Pretendard | OFL-1.1 | UI font and main PDF font |
 | DejaVu Sans | Bitstream Vera / public-domain style license | math and symbol fallback in PDFs |
 | Noto Sans KR | OFL-1.1 | hanja and CJK symbol fallback in PDFs (〇 ㉠ …), downloaded only when needed |
-| tesseract.js, ffmpeg.wasm, libheif-js, qpdf-wasm | Apache-2.0 / LGPL / LGPL / Apache-2.0 | later versions (OCR, media, HEIC, PDF passwords) |
+| tesseract.js 7 + tesseract.js-core 7 | Apache-2.0 | text recognition (OCR) |
+| Tesseract language data kor + eng (4.0.0_best_int, via @tesseract.js-data) | Apache-2.0 | Korean and English OCR models |
+| libheif-js | LGPL-3.0 | reading iPhone HEIC photos |
+| qpdf-wasm | Apache-2.0 | PDF passwords |
+| ffmpeg.wasm | LGPL-2.1+ | media (v5) |

@@ -24,7 +24,7 @@ function files(dir) {
 
 export function extractKeys() {
   const keys = new Set();
-  const add = k => { if (HANGUL.test(k) && !INTERNAL.has(k)) keys.add(k); };
+  const add = k => { if (HANGUL.test(k) && !INTERNAL.has(k) && !k.includes('(?:')) keys.add(k); }; // regex sources are not text
   for (const f of files(join(ROOT, 'js'))) {
     let s = readFileSync(f, 'utf8');
     s = s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -39,7 +39,7 @@ export function extractKeys() {
           out += `{${n++}}`; j = k;
         } else out += body[j++];
       }
-      add(out.replace(/\\n/g, '\n'));
+      if (!out.includes('(?:')) add(out.replace(/\\n/g, '\n')); // regex sources are not text
       return '``';
     });
     for (const q of s.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)) add(q[1].replace(/\\'/g, "'").replace(/\\n/g, '\n'));

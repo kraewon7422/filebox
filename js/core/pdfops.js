@@ -1,6 +1,6 @@
 // Page-level PDF operations with pdf-lib. No DOM: runs in the page, in workers and in Node tests.
 // Everything takes and returns Uint8Array PDF bytes.
-import { PDFDocument, degrees, rgb, StandardFonts } from '../../vendor/pdf-lib/pdf-lib.esm.min.js';
+import { PDFDocument, degrees, rgb, StandardFonts, pushGraphicsState, popGraphicsState, setTextRenderingMode, TextRenderingMode, setCharacterSqueeze } from '../../vendor/pdf-lib/pdf-lib.esm.min.js';
 
 export class PdfError extends Error {}
 
@@ -259,3 +259,38 @@ export async function resave(bytes) {
   const doc = await load(bytes);
   return doc.save({ useObjectStreams: true });
 }
+
+/**
+ * Image pages with an invisible text layer (what scanners call a "searchable PDF").
+ * pages: [{ image, type: 'jpg'|'png', size: [wPt, hPt], words: [{ text, box: {x0,y0,x1,y1} in 0-1 fractions }] }]
+ * The words can be selected, copied and searched, but are not drawn (text render mode 3).
+ */
+export async function searchablePdf(pages, { fontBytes, fontkit, title } = {}) {
+  if (!pages.length) throw new PdfError('그림이 없어요.');
+  const doc = await PDFDocument.create();
+  const font = await embedTextFont(doc, fontBytes, fontkit);
+  for (const p of pages) {
+    const [W, H] = p.size;
+    const page = doc.addPage([W, H]);
+    const img = p.type === 'png' ? await doc.embedPng(p.image) : await doc.embedJpg(p.image);
+    page.drawImage(img, { x: 0, y: 0, width: W, height: H });
+    const words = (p.words || []).filter(w => w.text && w.text.trim());
+    if (!words.length) continue;
+    page.pushOperators(pushGraphicsState(), setTextRenderingMode(TextRenderingMode.Invisible));
+    for (const w of words) {
+      const bw = (w.box.x1 - w.box.x0) * W, bh = (w.box.y1 - w.box.y0) * H;
+      if (bw <= 0 || bh <= 0) continue;
+      const size = Math.max(1, bh * 0.85);
+      let tw;
+      try { tw = font.widthOfTextAtSize(w.text, size); } catch { continue; } // a glyph the font cannot encode
+      if (!(tw > 0)) continue;
+      page.pushOperators(setCharacterSqueeze(Math.max(10, Math.min(500, (bw / tw) * 100))));
+      page.drawText(w.text, { x: w.box.x0 * W, y: H - w.box.y1 * H + bh * 0.18, size, font });
+    }
+    page.pushOperators(setCharacterSqueeze(100), popGraphicsState());
+  }
+  if (title) doc.setTitle(title);
+  doc.setProducer('파일상자 (filebox)');
+  return doc.save();
+}
+

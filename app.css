@@ -345,3 +345,25 @@ dialog::backdrop { background: rgb(30 18 5 / .45); }
   .siggrid, .scangrid { grid-template-columns: minmax(0, 1fr); }
   .pgrid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 }
+
+/* v4: personal information review */
+.piigrid { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.piilist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; max-height: 60dvh; overflow: auto; }
+.piilist li { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--card); }
+.piilist code { font: 13px/1.4 var(--mono); overflow-wrap: anywhere; }
+.piihead { justify-content: space-between; align-items: center; }
+.piihead h3 { margin: 0; }
+.btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.piilist .lbl { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.piipages { display: grid; gap: 14px; max-height: 66dvh; overflow: auto; padding-right: 4px; }
+.piipage { position: relative; margin: 0; border: 1px solid var(--line-2); background: #fff; line-height: 0; }
+.piipage img { width: 100%; height: auto; display: block; }
+.piisvg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: pan-x pan-y; }
+.piipages.drawing .piisvg { touch-action: none; }
+.piibox:focus-visible { outline: 3px solid var(--focus, #1a6dd8); outline-offset: 1px; }
+.piibox { fill: rgb(0 0 0 / .08); stroke: var(--stamp); stroke-width: 2; stroke-dasharray: 6 4; cursor: pointer; vector-effect: non-scaling-stroke; }
+.piibox.on { fill: rgb(0 0 0 / .88); stroke: var(--stamp); stroke-dasharray: none; }
+.piibox.ghost { fill: rgb(0 0 0 / .3); stroke: var(--stamp); pointer-events: none; }
+@media (max-width: 860px) { .piigrid { grid-template-columns: minmax(0, 1fr); } .piipages { max-height: none; } }
+.piibusy .piisvg { pointer-events: none; opacity: .75; }
+.piigrid + .afoot { position: sticky; bottom: 0; margin: 0 -4px; padding: 12px 4px 4px; background: linear-gradient(to bottom, transparent, var(--paper) 30%); z-index: 2; }

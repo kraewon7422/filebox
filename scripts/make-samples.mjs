@@ -252,4 +252,55 @@ open(out + '/single.txt.bz2', 'wb').write(bz2.compress(data))
 
 // ── images (Pillow) ──
 execFileSync('python', [join(root, 'scripts', 'make_images.py'), out], { stdio: 'inherit' });
+
+// ── v4: made-up personal information as a text PDF and as an image-only "scan" ──
+{
+  const { PDFDocument } = await import('../vendor/pdf-lib/pdf-lib.esm.min.js');
+  const { default: fontkit } = await import('../vendor/pdf-lib/fontkit.mjs');
+  const lines = readFileSync(join(out, 'pii-doc.txt'), 'utf8').split('\n');
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(readFileSync(join(root, 'vendor', 'fonts', 'Pretendard-Regular.ttf')), { subset: true });
+  const page = doc.addPage([595, 842]);
+  lines.forEach((l, i) => page.drawText(l, { x: 60, y: 760 - i * 34, size: 15, font }));
+  put('pii-text.pdf', await doc.save());
+  const scan = await PDFDocument.create();
+  const png = await scan.embedPng(readFileSync(join(out, 'pii-doc.png')));
+  scan.addPage([png.width * 0.48, png.height * 0.48]).drawImage(png, { x: 0, y: 0, width: png.width * 0.48, height: png.height * 0.48 });
+  put('pii-scan.pdf', await scan.save());
+
+  const pretendard = readFileSync(join(root, 'vendor', 'fonts', 'Pretendard-Regular.ttf'));
+  const textPage = async (doc, rows) => {
+    const f = await doc.embedFont(pretendard, { subset: true });
+    const pg = doc.addPage([595, 842]);
+    rows.forEach((l, i) => pg.drawText(l, { x: 60, y: 760 - i * 34, size: 15, font: f }));
+    return { pg, f };
+  };
+  // a filled-in form: the values live only in form fields, not in the page text
+  {
+    const d = await PDFDocument.create(); d.registerFontkit(fontkit);
+    const { pg, f } = await textPage(d, ['신청서 (모두 지어낸 정보)', '', '', '', '이 줄은 지우면 안 되는 평범한 문장입니다.']);
+    const form = d.getForm();
+    [['rrn', '900101-1234568', 690], ['phone', '010-1234-5678', 650]].forEach(([n, v, y]) => {
+      const fld = form.createTextField(n); fld.setText(v);
+      fld.addToPage(pg, { x: 60, y, width: 300, height: 28, font: f, borderWidth: 0 });
+    });
+    form.updateFieldAppearances(f);
+    put('pii-form.pdf', await d.save());
+  }
+  // a text page with a pasted picture (the picture holds the personal information)
+  {
+    const d = await PDFDocument.create(); d.registerFontkit(fontkit);
+    const { pg } = await textPage(d, ['첨부 사본 (모두 지어낸 정보)', '아래 그림을 확인해 주세요.']);
+    const img = await d.embedPng(readFileSync(join(out, 'pii-doc.png')));
+    pg.drawImage(img, { x: 40, y: 120, width: 515, height: 515 * img.height / img.width });
+    put('pii-picture.pdf', await d.save());
+  }
+  // the same values written twice and spelled differently; the file name holds the name too
+  {
+    const d = await PDFDocument.create(); d.registerFontkit(fontkit);
+    await textPage(d, ['성명: 홍길동', '연락처 010 - 1234 - 5678', '주민등록번호 9001011234568', '', '위와 같이 신청합니다.', '신청인 홍길동 (인)', '확인 전화 010.1234.5678', '이 줄은 지우면 안 되는 평범한 문장입니다.']);
+    put('홍길동_신청서.pdf', await d.save());
+  }
+}
 console.log('samples written to', out);

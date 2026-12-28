@@ -12,7 +12,7 @@ class Raw { constructor(s) { this.s = String(s); } toString() { return this.s; }
 
 /** h('div.cls#id', {attr}, ...children) */
 export function h(sel, attrs, ...kids) {
-  if (attrs == null || typeof attrs !== 'object' || attrs instanceof Node || Array.isArray(attrs)) { if (attrs != null) kids.unshift(attrs); attrs = {}; }
+  if (attrs == null || typeof attrs !== 'object' || attrs instanceof Node || attrs instanceof Raw || Array.isArray(attrs)) { if (attrs != null) kids.unshift(attrs); attrs = {}; }
   const m = /^([a-z0-9-]+)?((?:[.#][\w-]+)*)$/i.exec(sel);
   const el = document.createElement(m[1] || 'div');
   for (const part of m[2].match(/[.#][\w-]+/g) || []) part[0] === '.' ? el.classList.add(part.slice(1)) : (el.id = part.slice(1));
@@ -63,6 +63,8 @@ const ICONS = {
   pen: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
   box: '<path d="M4 8 12 4l8 4v9l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v9"/>',
+  ocr: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8.5 15l2.5-6 2.5 6M9.3 13h3.4M15.5 9v6"/>',
+  redact: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><rect x="8.5" y="11" width="7" height="3" fill="currentColor"/><path d="M8.5 17.5h4"/>',
 };
 export function icon(name, cls = '') {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -76,6 +78,12 @@ export function icon(name, cls = '') {
 
 export function toast(msg, kind = '') {
   const box = document.getElementById('toast');
+  // an open modal dialog sits above everything else: show the message inside it
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  if (box.parentElement !== host) {
+    host.append(box);
+    if (host !== document.body) host.addEventListener('close', () => document.body.append(box), { once: true });
+  }
   const el = h('div', { class: kind }, msg);
   box.append(el);
   setTimeout(() => el.remove(), kind === 'err' ? 7000 : 3500);
