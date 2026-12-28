@@ -49,8 +49,9 @@ const OK_EXTS = {
  * @param {string} [name]
  * @returns {Promise<{ext,kind,label,mime,detail?:string}>}
  */
-export async function detect(blob, name = '') {
-  const h = await readAt(blob, 0, 4096);
+export async function detect(blob, name = '', head = null) {
+  // `head`: the file's first bytes when the caller still has them in memory (skips a read from the blob store)
+  const h = head && (head.length >= 4096 || head.length === blob.size) ? head.subarray(0, 4096) : await readAt(blob, 0, 4096);
   if (h.length === 0) return T('', 'unknown', '빈 파일');
   const r = await sniff(h, blob, name);
   return r;

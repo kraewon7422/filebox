@@ -18,14 +18,15 @@ async function addFiles(list, { from = null, note = null, select = true } = {}) 
   const added = [...list].map(f => {
     const blob = f.blob || f;
     const name = f.name || f.path || blob.name || '이름없음';
-    return { id: state.nextId++, name, blob, det: null, from, note: f.note || note };
+    return { id: state.nextId++, name, blob, det: null, from, note: f.note || note, head: f.head };
   });
   // detection reads a few bytes of each file: overlap 8 of them (the order of the list is kept)
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(8, added.length) }, async () => {
     while (next < added.length) {
       const it = added[next++];
-      try { it.det = await detect(it.blob, it.name); } catch (e) { it.det = { ext: '', kind: 'unknown', label: '판별 실패', mime: '' }; }
+      try { it.det = await detect(it.blob, it.name, it.head); } catch (e) { it.det = { ext: '', kind: 'unknown', label: '판별 실패', mime: '' }; }
+      delete it.head; // only for detection: do not keep 4 KB per file alive
     }
   }));
   state.items.push(...added);

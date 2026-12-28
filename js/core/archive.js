@@ -8,6 +8,7 @@
 // Everything else (7z, rar, cab, iso, bz2, xz, zst, lzh, arj, wim…) and zip methods we don't do
 // (AES, bzip2, deflate64, lzma): 7-Zip 24.09 compiled to WASM, injected via setSevenZip().
 import { readZip, extractEntry, needsFallback, PasswordError, ZipError } from './zip.js';
+import { poolAvailable, poolCan, inflateEntries } from '../lib/inflate-pool.js';
 import { readTar, extractTarEntry, isTar } from './tar.js';
 import { readAt, concat, splitName } from './bytes.js';
 import { decodeName, safePath } from './names.js';
@@ -68,7 +69,10 @@ async function zipArchive(blob, name) {
       // Several entries at once: the browser inflates each stream natively and they overlap.
       // At most PAR entries and ~PAR_BYTES of compressed data are in flight.
       const done = new Map();
-      await pool(easy, e => extractEntry(blob, e, opt).then(d => { done.set(e, d); opt.onEach?.(e); }), e => e.csize);
+      // v9.3: plain entries go to a few fflate workers (faster than one browser stream per file, CRC off the page)
+      const fast = poolAvailable() && opt.verify !== false && opt.workers !== false ? new Set(easy.filter(poolCan)) : new Set();
+      if (fast.size) await inflateEntries(blob, fast, (e, d) => { done.set(e, d); opt.onEach?.(e); }, (e, code) => { throw zipFailure(e, code); }, opt.signal);
+      await pool(easy.filter(e => !fast.has(e)), e => extractEntry(blob, e, opt).then(d => { done.set(e, d); opt.onEach?.(e); }), e => e.csize);
       for (const e of list) if (done.has(e)) out.set(e, done.get(e)); // keep the list's order
       for (const e of hard) opt.onEach?.(e);
       if (hard.length) {
@@ -93,6 +97,12 @@ async function zipArchive(blob, name) {
     },
   };
   return a;
+}
+
+/** the worker path's per-entry failure, with the same words as extractEntry */
+function zipFailure(e, code) {
+  return new ZipError(code === 'loc' ? `'${e.path}' 위치 정보가 손상됐어요.` : code === 'trunc' ? `'${e.path}' 데이터가 잘렸어요.`
+    : code === 'crc' ? `'${e.path}' 검사값(CRC)이 맞지 않아요. 파일이 손상됐어요.` : `'${e.path}' 데이터가 손상됐어요.`);
 }
 
 const PAR = 8, PAR_BYTES = 256 * 2 ** 20;

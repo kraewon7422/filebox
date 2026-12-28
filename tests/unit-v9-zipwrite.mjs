@@ -20,6 +20,14 @@ export default async function ({ test, eq, ok }) {
     eq(await zip.worthDeflating(rnd(1000)), true, 'small: just try');
   });
 
+  await test('zip v9.3: entropy alone is not trusted: a repeated random block is still compressed', async () => {
+    const block = rnd(8192), rep = new Uint8Array(1 << 20);
+    for (let i = 0; i < rep.length; i += block.length) rep.set(block.subarray(0, Math.min(block.length, rep.length - i)), i);
+    ok(zip.sampleEntropy(rep) > 7.9, 'looks random byte by byte');
+    eq(await zip.worthDeflating(rep), true);
+    ok(zip.sampleEntropy(text(1 << 20)) < 6, 'text is low');
+  });
+
   await test('zip v9.3: mixed files round-trip; random and JPEG stored (method 0), text deflated (method 8)', async () => {
     const jpg = rnd(300000); jpg.set([0xff, 0xd8, 0xff, 0xe0]);
     const files = [

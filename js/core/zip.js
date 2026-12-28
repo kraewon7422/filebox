@@ -4,6 +4,8 @@
 // `needsFallback` so the caller can hand the archive to libarchive.
 import { readAt, u16, u32, u64, crc32, CRC_TABLE, concat } from './bytes.js';
 import { decodeName } from './names.js';
+import { poolAvailable, deflateFiles } from '../lib/inflate-pool.js';
+
 
 export class ZipError extends Error {}
 export class PasswordError extends ZipError {}
@@ -211,20 +213,24 @@ export async function writeZip(files) {
   const chunks = [], central = [];
   let off = 0;
   // v9.3: compress several files at once, and do not spend time on data that will not get smaller
-  const bodies = new Array(files.length);
+  const bodies = new Array(files.length), crcs = new Array(files.length);
+  // in the browser: CRC + deflate of files up to 64 MB in a few workers (each gets a copy, so big files stay here)
+  const toPool = poolAvailable() && files.length > 1 ? files.map((f, i) => i).filter(i => files[i].data.length <= 64 * 2 ** 20) : [];
+  if (toPool.length) (await deflateFiles(toPool.map(i => files[i]))).forEach((o, k) => { bodies[toPool[k]] = o.body; crcs[toPool[k]] = o.crc; });
+  const rest = toPool.length ? files.map((f, i) => i).filter(i => crcs[i] === undefined) : files.map((f, i) => i);
   let next = 0;
   const lane = async () => {
-    while (next < files.length) {
-      const i = next++, f = files[i];
+    while (next < rest.length) {
+      const i = rest[next++], f = files[i];
       bodies[i] = f.store || !(await worthDeflating(f.data)) ? null : await deflateRaw(f.data);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(8, files.length) }, lane));
+  await Promise.all(Array.from({ length: Math.min(8, rest.length) }, lane));
   for (const [i, f] of files.entries()) {
     const nameBytes = f.rawName || new TextEncoder().encode(f.path);
     const nonAscii = nameBytes.some(b => b > 127);
     const utf8 = f.rawName ? !!f.utf8 : nonAscii;
-    const crc = crc32(f.data);
+    const crc = crcs[i] ?? crc32(f.data);
     let body = bodies[i] ?? f.data;
     let method = bodies[i] ? 8 : 0;
     bodies[i] = null;
@@ -271,14 +277,25 @@ export function looksCompressed(d) {
     at(0, 0x42, 0x5a, 0x68) || at(0, 0x28, 0xb5, 0x2f, 0xfd) || at(0, 0x1a, 0x45, 0xdf, 0xa3) || at(0, 0x49, 0x44, 0x33) ||
     (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) || at(0, 0x4f, 0x67, 0x67, 0x53) || at(0, 0x66, 0x4c, 0x61, 0x43);
 }
-const SAMPLE = 64 * 1024;
-/** false when deflate would not save at least 3% (known formats, or a 64 KB trial run on a large file) */
+const SAMPLE = 16 * 1024;
+/** bits per byte over a few samples (order-0 Shannon entropy): random or compressed data is ~8, text ~4–5 */
+export function sampleEntropy(d) {
+  const h = new Uint32Array(256);
+  const spots = d.length <= 3 * SAMPLE ? [0] : [0, Math.floor(d.length / 2) - SAMPLE / 2, d.length - SAMPLE];
+  let n = 0;
+  for (const s of spots) { const e = Math.min(d.length, s + SAMPLE); for (let i = s; i < e; i++) h[d[i]]++; n += e - s; }
+  let H = 0;
+  for (const c of h) if (c) { const p = c / n; H -= p * Math.log2(p); }
+  return H;
+}
+/** false when deflate would not save at least 3%: known compressed formats, or random-looking bytes (high entropy)
+ *  that one small trial confirms (entropy alone misses repeats: a random block repeated still deflates well) */
 export async function worthDeflating(d) {
   if (looksCompressed(d)) return false;
-  if (d.length <= 4 * SAMPLE) return true;
-  const mid = Math.floor(d.length / 2) - SAMPLE / 2;
-  const [a, b] = await Promise.all([deflateRaw(d.subarray(0, SAMPLE)), deflateRaw(d.subarray(mid, mid + SAMPLE))]);
-  return a.length + b.length < SAMPLE * 2 * 0.97;
+  if (d.length <= 4096 || sampleEntropy(d) < 7.6) return true;
+  const mid = Math.max(0, Math.floor(d.length / 2) - 2 * SAMPLE);
+  const part = d.subarray(mid, mid + 4 * SAMPLE);
+  return (await deflateRaw(part)).length < part.length * 0.97;
 }
 
 export async function deflateRaw(bytes) {

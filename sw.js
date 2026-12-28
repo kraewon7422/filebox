@@ -2,7 +2,7 @@
 // - App files (APP list): precached at install, then network-first so updates land.
 // - vendor/ engines: cache-first, stored the first time a tool needs them (versioned cache).
 // tests/unit-sw.mjs fails if a js/ file is missing from APP — keep the list complete.
-const VERSION = 'filebox-app-v16';
+const VERSION = 'filebox-app-v17';
 // bump VENDOR whenever `npm run vendor` output changes (engines, fonts, the fontkit patch)
 const VENDOR = 'filebox-vendor-v4';
 const APP = [
@@ -25,7 +25,7 @@ const APP = [
   'js/core/pdfops.js',
   'js/core/pdfshrink.js',
   'js/lib/pdfshrink-client.js',
-  'js/workers/pdfshrink.worker.js', 'js/workers/rhwp.worker.js', 'js/lib/rhwp-client.js', 'js/core/svgpdf.js',
+  'js/workers/pdfshrink.worker.js', 'js/workers/rhwp.worker.js', 'js/lib/rhwp-client.js', 'js/lib/inflate-pool.js', 'js/workers/inflate.worker.js', 'js/core/svgpdf.js',
   'js/core/qpdf-run.js',
   'js/core/risk.js',
   'js/core/scan.js',

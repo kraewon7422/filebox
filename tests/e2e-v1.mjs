@@ -130,6 +130,42 @@ export default async function ({ browser, test, eq, ok }) {
       }, id);
       eq(res, ['zip-cp949 (이름 고침).zip', [['수행평가.txt', 'utf-8'], ['사진/졸업앨범.txt', 'utf-8'], ['뷁똠.txt', 'utf-8']]]);
     });
+    if (tag === 'desk') await test(`${tag}: v9.3 worker unzip = the old path, byte for byte; damage and lying sizes are caught`, async () => {
+      const r = await page.evaluate(async () => {
+        const Z = await import('./js/core/zip.js'), A = await import('./js/core/archive.js');
+        const rnd = n => { const u = new Uint8Array(n); for (let i = 0; i < n; i += 65536) crypto.getRandomValues(u.subarray(i, Math.min(n, i + 65536))); return u; };
+        const txt = n => new TextEncoder().encode('가나다 abc 123\n'.repeat(n));
+        const files = [...Array.from({ length: 150 }, (_, i) => ({ path: `t/${i}.txt`, data: txt(50 + i * 37) })), { path: 'big.txt', data: txt(400000) }, { path: 'r.bin', data: rnd(3 << 20) }, { path: 'empty.txt', data: new Uint8Array(0) }];
+        const bytes = await Z.writeZip(files);
+        const open = b => A.openArchive(new Blob([b]), { ext: 'zip' }, { name: 'a.zip' });
+        const a = await open(bytes);
+        const list = a.entries.filter(e => !e.isDir);
+        const t0 = performance.now(); const fast = await a.extractMany(list); const tf = performance.now() - t0;
+        const slow = await a.extractMany(list, { workers: false });
+        const same = list.every(e => { const x = fast.get(e), y = slow.get(e); return x.length === y.length && x.every((v, i) => v === y[i]); });
+        const orig = list.every(e => { const f = files.find(f => f.path === e.path).data, x = fast.get(e); return x.length === f.length && x.every((v, i) => v === f[i]); });
+        const errOf = async (b, opts) => { try { const z = await open(b); await z.extractMany(z.entries.filter(e => !e.isDir), opts); return 'no error'; } catch (e) { return e.message; } };
+        // damage one byte inside big.txt's compressed data
+        const big = a.entries.find(e => e.path === 'big.txt');
+        const loc = big.offset, ds = loc + 30 + (bytes[loc + 26] | bytes[loc + 27] << 8) + (bytes[loc + 28] | bytes[loc + 29] << 8);
+        const bad = bytes.slice(); bad[ds + Math.floor(big.csize / 2)] ^= 0x55;
+        // a central directory that says big.txt is only 1000 bytes (the data is far bigger)
+        const liar = bytes.slice();
+        const cd = (() => { for (let i = liar.length - 22; i >= 0; i--) if (liar[i] === 0x50 && liar[i + 1] === 0x4b && liar[i + 2] === 5 && liar[i + 3] === 6) return new DataView(liar.buffer).getUint32(i + 16, true); })();
+        const dv = new DataView(liar.buffer);
+        for (let p = cd; dv.getUint32(p, true) === 0x02014b50;) {
+          const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+          if (new TextDecoder().decode(liar.subarray(p + 46, p + 46 + nl)) === 'big.txt') dv.setUint32(p + 24, 1000, true);
+          p += 46 + nl + el + cl;
+        }
+        return { same, orig, n: list.length, tf: Math.round(tf), bad: [await errOf(bad), await errOf(bad, { workers: false })], liar: await errOf(liar) };
+      });
+      ok(r.same && r.orig, JSON.stringify(r));
+      eq(r.n, 153);
+      ok(/big\.txt/.test(r.bad[0]) && /(손상|CRC)/.test(r.bad[0]), r.bad[0]);
+      ok(/big\.txt/.test(r.bad[1]), r.bad[1]);
+      ok(/big\.txt/.test(r.liar) && /(손상|CRC)/.test(r.liar), r.liar);
+    });
     await test(`${tag}: no console errors`, async () => eq(page.errors, []));
     await page.close();
   }

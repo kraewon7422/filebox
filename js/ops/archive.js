@@ -165,7 +165,7 @@ defineOp({
       const prefix = items.length > 1 ? `${splitName(it.name).stem}/` : '';
       const files = await extractWithPassword(a, pick, p.password || a.password, ctx, (done) => ctx.progress(done / pick.length, `${it.name} 푸는 중 (${done}/${pick.length})`));
       const names = uniqueNames(pick, prefix);
-      pick.forEach((e, i) => out.push({ name: names[i], blob: new Blob([files.get(e)]) }));
+      pick.forEach((e, i) => { const d = files.get(e); out.push({ name: names[i], blob: new Blob([d]), head: d.slice(0, 4096) }); });
       const skipped = a.entries.filter(e => !e.isDir).length - pick.length;
       if (skipped) ctx.log(`${it.name}: 위험한 파일 ${skipped}개는 빼고 풀었어요.`);
     }
@@ -330,7 +330,7 @@ async function browse(it, ctx) {
         downloadBlob(new Blob([z], { type: 'application/zip' }), `${splitName(it.name).stem} (고른 것).zip`);
       } else {
         const names = uniqueNames(pick);
-        await ctx.add(pick.map((e, i) => ({ name: names[i], blob: new Blob([m.get(e)]) })), it.name);
+        await ctx.add(pick.map((e, i) => ({ name: names[i], blob: new Blob([m.get(e)]), head: m.get(e).slice(0, 4096) })), it.name);
         close();
       }
       ctx.log(`${it.name}: ${pick.length}개 꺼냄`, 'ok');
