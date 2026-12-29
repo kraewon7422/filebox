@@ -17,7 +17,7 @@ const FONTS = ['NotoSansKR-Regular.ttf', 'NotoSansKR-Bold.ttf', 'NanumMyeongjo-R
 import { register, claim } from './engines.js';
 
 const IDLE_MS = 120_000;
-const INIT_MS = 120_000; // engine start after the download (a few seconds on a PC)
+const INIT_MS = 600_000; // engine start after the download: seconds on a fast PC, minutes on a slow one (the first compile)
 const STUCK_MS = 30_000; // after a cancel
 const JOB_MS = 600_000; // one conversion, at most
 
