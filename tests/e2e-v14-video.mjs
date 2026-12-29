@@ -184,7 +184,8 @@ export default async function ({ browser, test, eq, ok }) {
     ok(await frameDiff(page, r.names[0], 1, 'clip-a.mp4', 1, 'cw') < 3, 'turned clockwise');
     // a mirror on top of a turn: what is seen gets mirrored
     const f = await run(page, 'video-rotate', [r.names[0]], { action: 'hflip' });
-    ok(await frameDiff(page, f.names[0], 1, 'clip-a.mp4', 1, 'cw-hflip') < 3, 'mirrored as seen');
+    const dm = await frameDiff(page, f.names[0], 1, 'clip-a.mp4', 1, 'cw-hflip');
+    ok(dm < 3, `mirrored as seen (difference ${dm}, engine ${f.last})`);
     // mirrored twice = the original (the second time the mirrored file is made again, as seen)
     const m1 = await run(page, 'video-rotate', ['clip-a.mp4'], { action: 'hflip' });
     ok(await frameDiff(page, m1.names[0], 1, 'clip-a.mp4', 1, 'hflip') < 3, 'mirrored');

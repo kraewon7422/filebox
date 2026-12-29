@@ -3,6 +3,7 @@
 // A job is a session: input files are written into the engine once, then any number of commands run on them
 // (read the stream information, then convert), and everything is deleted at the end.
 import { t } from '../i18n.js';
+import { register, claim } from './engines.js';
 
 const V = new URL('../../vendor/ffmpeg/', import.meta.url);
 // The engine holds the input and the result in its own memory (wasm32: 4 GB at most, phones far less).
@@ -78,10 +79,14 @@ class ExitError extends Error {}
  *   read(name) → Uint8Array | null
  * Jobs run one at a time. Returns what fn returns.
  */
+let running = 0; // sessions running or queued
+register('video', () => stopFfmpeg(), () => running > 0);
 export function session(inputs, fn, { signal, mt = false } = {}) {
+  claim('video');
+  running++;
   const job = queue.then(() => runSession(inputs, fn, signal, mt && canMultiThread() ? 'mt' : 'st'));
   queue = job.catch(() => {});
-  return job;
+  return job.finally(() => { running--; });
 }
 
 async function runSession(inputs, fn, signal, kind = 'st') {

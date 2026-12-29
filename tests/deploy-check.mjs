@@ -50,12 +50,13 @@ const base = `http://127.0.0.1:${server.address().port}${PREFIX}`;
 const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, protocolTimeout: 600_000 });
 const bad = [];
 let failed = 0;
-const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) failed++; };
+let lastCheck = 'start';
+const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) failed++; lastCheck = msg.slice(0, 60); };
 try {
   const page = await browser.newPage();
   page.on('response', r => { if (r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
   page.on('requestfailed', r => { if (!/favicon/.test(r.url())) bad.push(`failed ${r.url()} ${r.failure()?.errorText}`); });
-  page.on('pageerror', e => bad.push(`page error: ${e}`));
+  page.on('pageerror', e => bad.push(`page error (after "${lastCheck}"): ${e}\n${String(e?.stack || '').split('\n').slice(0, 6).join('\n')}`));
   await page.goto(base, { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => !!window.filebox);
   check(true, `app opens at ${base}`);

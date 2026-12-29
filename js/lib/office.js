@@ -14,6 +14,8 @@
 const V = new URL('../../vendor/libreoffice/', import.meta.url);
 const F = new URL('../../vendor/fonts/', import.meta.url);
 const FONTS = ['NotoSansKR-Regular.ttf', 'NotoSansKR-Bold.ttf', 'NanumMyeongjo-Regular.ttf', 'NanumMyeongjo-Bold.ttf'];
+import { register, claim } from './engines.js';
+
 const IDLE_MS = 120_000;
 const INIT_MS = 120_000; // engine start after the download (a few seconds on a PC)
 const STUCK_MS = 30_000; // after a cancel
@@ -60,7 +62,9 @@ async function unpacked(name, type, urls) {
 /** Shut a converter down for sure: a polite stop first, then the worker is terminated even if it never answers. */
 async function kill(conv) {
   if (!conv) return;
-  await Promise.race([conv.destroy?.().catch(() => {}), sleep(2000)]);
+  // terminate only: the worker's memory is freed with it. Asking LibreOffice to shut down first (conv.destroy())
+  // made it trap inside its own exit ("RuntimeError: unreachable", an error on the page), seen once an idle
+  // engine was freed right away for another one (lib/engines.js) instead of after two minutes.
   try { conv.worker?.terminate(); } catch { /* already gone */ }
   conv.worker = null;
   conv.initialized = false;
@@ -113,6 +117,8 @@ function startEngine() {
 
 function step(msg) { onStep?.(msg); }
 
+register('office', () => stopOffice(), () => active > 0);
+
 /** Free the engine now (idle, stuck, or after an engine crash). */
 export async function stopOffice() {
   const p = engineP;
@@ -132,6 +138,7 @@ function engineName(from, name) {
  */
 export function convertOffice(bytes, { from, to, password, pdfa = false, name = 'document' } = {}, { onProgress, signal } = {}) {
   clearTimeout(idleTimer);
+  claim('office');
   active++;
   // cancel answers at once, whatever the job is doing
   let armStuck = null;
@@ -179,7 +186,10 @@ export function convertOffice(bytes, { from, to, password, pdfa = false, name = 
   });
   queue = job.catch(() => {}).then(() => engineWork);
   const answer = Promise.race([job, aborted]);
-  answer.catch(() => {}).finally(() => { if (--active === 0) idleTimer = setTimeout(stopOffice, IDLE_MS); });
+  // busy until the engine itself is free, not just until the caller has its answer: after a cancel the job inside
+  // the engine runs on (it must not be stopped mid-job), and another engine starting (lib/engines.js) must not
+  // stop it then
+  queue.catch(() => {}).finally(() => { if (--active === 0) idleTimer = setTimeout(stopOffice, IDLE_MS); });
   return answer;
 }
 

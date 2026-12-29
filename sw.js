@@ -2,13 +2,13 @@
 // - App files (APP list): precached at install, then network-first so updates land.
 // - vendor/ engines: cache-first, stored the first time a tool needs them (versioned cache).
 // tests/unit-sw.mjs fails if a js/ file is missing from APP — keep the list complete.
-const VERSION = 'filebox-app-v22';
+const VERSION = 'filebox-app-v23';
 // bump VENDOR whenever `npm run vendor` output changes (engines, fonts, the fontkit patch)
 const VENDOR = 'filebox-vendor-v5';
 const APP = [
   './', 'index.html', 'app.css', 'manifest.webmanifest', 'icon.svg',
   'assets/marble.webp', 'js/theme.js',
-  'js/app.js', 'js/i18n.js', 'js/i18n-en.js', 'js/core/pii.js', 'js/lib/ocr.js', 'js/ops/privacy.js', 'js/lib/office.js', 'js/ops/office.js', 'js/core/subs.js', 'js/core/xlsx.js', 'js/core/tables.js', 'js/core/docwrite.js', 'js/core/pdfdoc.js', 'js/core/tarwrite.js', 'js/core/stitch.js', 'js/lib/bgremove.js', 'js/workers/bgremove.worker.js', 'js/core/gif.js', 'js/lib/gif.js', 'js/workers/gif.worker.js', 'js/lib/viewer.js', 'js/lib/ffmpeg.js', 'js/lib/webcodecs.js', 'js/ops/media.js', 'js/ops/video.js', 'js/core/video.js', 'js/core/ocrprep.js', 'js/core/paddle.js', 'js/workers/paddleocr.worker.js', 'js/lib/trimmer.js', 'js/recipes.js', 'js/ops/tidy.js', 'js/ops/transfer.js', 'js/lib/transfer.js', 'js/lib/nostr.js', 'js/core/diff.js', 'js/core/dupes.js',
+  'js/app.js', 'js/i18n.js', 'js/i18n-en.js', 'js/core/pii.js', 'js/lib/ocr.js', 'js/ops/privacy.js', 'js/lib/office.js', 'js/ops/office.js', 'js/core/subs.js', 'js/core/xlsx.js', 'js/core/tables.js', 'js/core/docwrite.js', 'js/core/pdfdoc.js', 'js/core/tarwrite.js', 'js/core/stitch.js', 'js/lib/bgremove.js', 'js/lib/engines.js', 'js/workers/bgremove.worker.js', 'js/core/gif.js', 'js/lib/gif.js', 'js/workers/gif.worker.js', 'js/lib/viewer.js', 'js/lib/ffmpeg.js', 'js/lib/webcodecs.js', 'js/ops/media.js', 'js/ops/video.js', 'js/core/video.js', 'js/core/ocrprep.js', 'js/core/paddle.js', 'js/workers/paddleocr.worker.js', 'js/lib/trimmer.js', 'js/recipes.js', 'js/ops/tidy.js', 'js/ops/transfer.js', 'js/lib/transfer.js', 'js/lib/nostr.js', 'js/core/diff.js', 'js/core/dupes.js',
   'js/core/aes.js',
   'js/core/alz.js',
   'js/core/archive.js',

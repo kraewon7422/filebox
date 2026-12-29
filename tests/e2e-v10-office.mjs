@@ -134,6 +134,32 @@ export default async function ({ browser, test, eq, ok }) {
   });
 
   ok(page.errors.filter(e => !/LOK|warn:|\[Worker\]/.test(e)).length === 0, page.errors.join('\n'));
+  await test('desk: a cancelled conversion keeps the engine busy until it is free; another engine starting does not stop it', async () => {
+    const r = await page.evaluate(async id => {
+      const O = await import('/js/lib/office.js'), E = await import('/js/lib/engines.js'), OCR = await import('/js/lib/ocr.js');
+      const it = window.filebox.state.items.find(i => i.id === id);
+      const bytes = new Uint8Array(await it.blob.arrayBuffer());
+      const busy = () => E.engineState().find(e => e.name === 'office').busy;
+      const ac = new AbortController();
+      const p = O.convertOffice(bytes, { from: 'docx', to: 'pdf' }, { signal: ac.signal });
+      await null;
+      ac.abort(); // at once: the job inside the engine is still running
+      const cancelled = await p.then(() => 'finished', e => e.name);
+      const busyAfterCancel = busy();
+      // another heavy engine starts meanwhile: it must not stop the working Office engine
+      const c = document.createElement('canvas'); c.width = 400; c.height = 120;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 120); g.fillStyle = '#000'; g.font = '40px sans-serif'; g.fillText('가나다 123', 20, 70);
+      await OCR.recognize(c, { engine: 'tesseract' });
+      for (let k = 0; k < 600 && busy(); k++) await new Promise(res => setTimeout(res, 100));
+      const again = await O.convertOffice(bytes, { from: 'docx', to: 'pdf' });
+      for (let k = 0; k < 100 && busy(); k++) await new Promise(res => setTimeout(res, 50)); // the engine settles just after
+      return { cancelled, busyAfterCancel, idleAtEnd: !busy(), againBytes: again.length };
+    }, await idOf(page, 'office.docx'));
+    eq(r.cancelled, 'AbortError', JSON.stringify(r));
+    ok(r.busyAfterCancel, `busy right after the cancel: ${JSON.stringify(r)}`);
+    ok(r.idleAtEnd && r.againBytes > 1000, JSON.stringify(r));
+  });
+
   await page.close();
 
   const phone = await openApp(browser, { width: 390, height: 844, dpr: 3, mobile: true });

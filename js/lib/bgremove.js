@@ -1,6 +1,13 @@
 // v11: main-thread client for the background-removal worker (one worker; models stay loaded between pictures).
-let worker = null, seq = 0;
+// v15: and freed two minutes after the last picture, or at once when another heavy engine starts (lib/engines.js):
+// the models hold up to 2.5 GB on the graphics card.
+import { register, claim } from './engines.js';
+
+const IDLE_MS = 120_000;
+let worker = null, seq = 0, idleTimer = null;
 const pending = new Map();
+register('bgremove', () => { if (!pending.size) abort(); }, () => pending.size > 0);
+const settle = () => { if (!pending.size) { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (!pending.size) abort(); }, IDLE_MS); } };
 
 function getWorker() {
   if (worker) return worker;
@@ -10,6 +17,7 @@ function getWorker() {
     if (!p) return;
     if ('progress' in data) { p.onProgress?.(data.progress); return; }
     pending.delete(data.id);
+    settle();
     if (data.ok) { p.resolve(data); return; }
     p.reject(new Error(data.error));
     // a failed run may leave a broken engine (GPU lost, out of memory): start clean next time
@@ -25,6 +33,8 @@ function getWorker() {
 
 /** picture (ImageBitmap) → { mask: Uint8ClampedArray 1024×1024, ep: 'webgpu' | 'wasm' } */
 export function maskOf(model, bitmap, onProgress) {
+  clearTimeout(idleTimer);
+  claim('bgremove');
   return new Promise((resolve, reject) => {
     const id = ++seq;
     pending.set(id, { resolve, reject, onProgress });
@@ -35,6 +45,7 @@ export function maskOf(model, bitmap, onProgress) {
 
 /** Stop: end the worker (the next use starts a new one and loads the model again). */
 export function abort() {
+  clearTimeout(idleTimer);
   if (!worker) return;
   worker.terminate(); worker = null;
   for (const p of pending.values()) p.reject(new Error('멈췄어요.'));

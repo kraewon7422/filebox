@@ -13,6 +13,7 @@
 // Runs are taken one at a time (both workers serve each run).
 
 import { toGray, removeRules, blankRow, unevenLight } from '../core/ocrprep.js';
+import { register, claim } from './engines.js';
 
 const V = new URL('../../vendor/tesseract/', import.meta.url);
 /** v15 switches (bench and tests compare with and without) */
@@ -137,8 +138,10 @@ async function runPaddle(image, onProgress, signal) {
  * raw: { ko, mix } } in the image's pixel coordinates. `lines` is the fused reading; `raw` holds both readings.
  * `engine`: 'tesseract' | 'paddle' (default ocrOptions.engine).
  */
+register('ocr', () => stopOcr(), () => active > 0 || paddleJobs.size > 0);
 export function recognize(image, { onProgress, signal, engine = ocrOptions.engine } = {}) {
   clearTimeout(idleTimer);
+  claim('ocr');
   active++;
   const job = queue.then(() => (engine === 'paddle' ? runPaddle(image, onProgress, signal) : run(image, onProgress, signal)));
   queue = job.catch(() => {});

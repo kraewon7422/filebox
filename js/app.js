@@ -572,5 +572,5 @@ window.filebox = {
   },
   runRecipe: (recipe, ids) => runRecipeOn(recipe, state.items.filter(it => ids.includes(it.id)), { quiet: true }),
   openView: (id, ids, opts) => runView(OPS.find(o => o.id === id), state.items.filter(it => ids.includes(it.id)), opts),
-  ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, renderPreview, theme: { set: setTheme, get: getTheme },
+  ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, remove: ids => removeItems(new Set(ids)), renderPreview, theme: { set: setTheme, get: getTheme },
 };
