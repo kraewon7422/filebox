@@ -22,6 +22,10 @@ export function toGray(rgba, w, h) {
  * thin and stays. Changes the page in place; returns the number of rule pixels erased.
  */
 export function removeRules(g, w, h, { thr = 170, minLen = Math.max(60, Math.round(Math.max(w, h) / 25)) } = {}) {
+  // a dark page (light text on dark): its background is all "ink"; nothing to do
+  let dark = 0, seen = 0;
+  for (let i = 0; i < g.length; i += 7) { seen++; if (g[i] < thr) dark++; }
+  if (dark > seen * 0.5) return 0;
   const hit = new Uint8Array(w * h);
   const thick = Math.max(4, Math.round(Math.max(w, h) / 400));
   const light = (x, y) => x < 0 || y < 0 || x >= w || y >= h || g[y * w + x] >= thr;

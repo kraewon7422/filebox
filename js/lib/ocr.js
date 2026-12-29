@@ -16,9 +16,11 @@ import { toGray, removeRules, blankRow } from '../core/ocrprep.js';
 
 const V = new URL('../../vendor/tesseract/', import.meta.url);
 /** v15 switches (bench and tests compare with and without) */
-export const ocrOptions = { prep: true, split: null, langPath: null }; // split: null = by the machine; langPath: other language data (bench)
+// split: the slower reading in two halves on two workers. Off: on a grainy page the lower half read alone came out
+// as pages of fake text, and its speed gain could not be measured fairly yet (laptop on battery). true to try.
+export const ocrOptions = { prep: true, split: false, langPath: null }; // langPath: other language data (bench)
 /** a second Korean+English reader for the lower half of a page: on machines with cores and memory to spare */
-const wantSplit = () => ocrOptions.split ?? ((globalThis.navigator?.hardwareConcurrency || 2) >= 6 && (globalThis.navigator?.deviceMemory ?? 8) >= 4);
+const wantSplit = () => ocrOptions.split && ((globalThis.navigator?.hardwareConcurrency || 2) >= 6 && (globalThis.navigator?.deviceMemory ?? 8) >= 4);
 let workersP = null;
 let progressFn = null;
 let idleTimer = null;

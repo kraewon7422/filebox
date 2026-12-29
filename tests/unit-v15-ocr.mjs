@@ -30,6 +30,9 @@ export default function ({ test, eq, ok }) {
     for (let y = 100; y < 220; y++) for (let x = 45; x < 760; x++) { all++; if (g[y * w + x] === before[y * w + x]) same++; }
     ok(same / all > 0.995, `letters kept ${same}/${all}`);
     eq(removeRules(page(w, h, [100]), w, h), 0, 'a page of text has no rules');
+    const dark = page(w, h, [100]).map(v => 255 - v);
+    for (let x = 20; x < 780; x++) dark[60 * w + x] = 255;
+    eq(removeRules(dark, w, h), 0, 'a dark page is left alone');
   });
 
   test('v15 ocr: blank row near the middle to cut a tall page at', () => {
