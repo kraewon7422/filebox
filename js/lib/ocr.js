@@ -18,7 +18,8 @@ const V = new URL('../../vendor/tesseract/', import.meta.url);
 /** v15 switches (bench and tests compare with and without) */
 // split: the slower reading in two halves on two workers. Off: on a grainy page the lower half read alone came out
 // as pages of fake text, and its speed gain could not be measured fairly yet (laptop on battery). true to try.
-export const ocrOptions = { prep: true, split: false, langPath: null }; // langPath: other language data (bench)
+// engine: 'tesseract' (fast, small download) or 'paddle' (v15: PaddleOCR PP-OCRv5, more accurate, 18 MB once)
+export const ocrOptions = { prep: true, split: false, langPath: null, engine: 'tesseract', paddle: {} }; // langPath: other language data (bench)
 /** a second Korean+English reader for the lower half of a page: on machines with cores and memory to spare */
 const wantSplit = () => ocrOptions.split && ((globalThis.navigator?.hardwareConcurrency || 2) >= 6 && (globalThis.navigator?.deviceMemory ?? 8) >= 4);
 let workersP = null;
@@ -72,17 +73,64 @@ export function stopOcr() {
     workersP = null;
     const w = await p?.catch(() => null);
     await Promise.all([w?.ko?.terminate(), w?.mix?.terminate(), w?.mix2?.terminate()]);
+    stopPaddle(new Error('멈췄어요.')); // frees the models (~150 MB); nothing is running (queue)
   });
+}
+
+/* ── v15: accurate engine (PaddleOCR in js/workers/paddleocr.worker.js) ── */
+let paddle = null, paddleSeq = 0;
+const paddleJobs = new Map();
+function paddleWorker() {
+  if (paddle) return paddle;
+  paddle = new Worker(new URL('../workers/paddleocr.worker.js', import.meta.url), { type: 'module' });
+  paddle.onmessage = ({ data }) => {
+    const j = paddleJobs.get(data.id);
+    if (!j) return;
+    if ('progress' in data) { j.onProgress?.(data.progress); return; }
+    paddleJobs.delete(data.id);
+    if (data.ok) j.resolve(data); else j.reject(new Error(data.error));
+  };
+  paddle.onerror = e => {
+    for (const j of paddleJobs.values()) j.reject(new Error(`글자 인식 엔진 오류: ${e.message || '불러오지 못했어요'}`));
+    paddleJobs.clear();
+    paddle = null;
+  };
+  return paddle;
+}
+function stopPaddle(why) {
+  if (!paddle) return;
+  paddle.terminate(); paddle = null;
+  for (const j of paddleJobs.values()) j.reject(why);
+  paddleJobs.clear();
+}
+async function runPaddle(image, onProgress, signal) {
+  if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
+  const bitmap = await createImageBitmap(image);
+  const id = ++paddleSeq;
+  const onAbort = () => stopPaddle(new DOMException('cancelled', 'AbortError')); // the next page starts a new worker
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const r = await new Promise((resolve, reject) => {
+      paddleJobs.set(id, { resolve, reject, onProgress });
+      paddleWorker().postMessage({ id, bitmap, opts: ocrOptions.paddle }, [bitmap]);
+    });
+    const lines = r.lines.map(l => ({ ...l, text: fixChars(l.text), words: l.words.map(w => ({ ...w, text: fixChars(w.text) })) }));
+    // one reading: it is also the "raw" reading the 개인정보 tools search
+    return { text: lines.map(l => l.text).join('\n'), words: lines.flatMap(l => l.words), lines, raw: { ko: lines, mix: [] }, engine: 'paddle' };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
 }
 
 /**
  * Recognise a canvas (or ImageData/Blob). Returns { text, words: [{text, conf, box:{x0,y0,x1,y1}}], lines,
  * raw: { ko, mix } } in the image's pixel coordinates. `lines` is the fused reading; `raw` holds both readings.
+ * `engine`: 'tesseract' | 'paddle' (default ocrOptions.engine).
  */
-export function recognize(image, { onProgress, signal } = {}) {
+export function recognize(image, { onProgress, signal, engine = ocrOptions.engine } = {}) {
   clearTimeout(idleTimer);
   active++;
-  const job = queue.then(() => run(image, onProgress, signal));
+  const job = queue.then(() => (engine === 'paddle' ? runPaddle(image, onProgress, signal) : run(image, onProgress, signal)));
   queue = job.catch(() => {});
   return job.finally(() => { if (--active === 0) idleTimer = setTimeout(stopOcr, IDLE_MS); });
 }

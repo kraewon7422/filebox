@@ -52,3 +52,13 @@ export function noCeilMode(bytes) {
   }
   return changed;
 }
+
+/** a model's metadata value (ModelProto.metadata_props = 14: StringStringEntryProto key = 1, value = 2), or null */
+export function onnxMeta(bytes, key) {
+  for (const m of fields(bytes, 0, bytes.length).filter(f => f.field === 14 && f.wt === 2)) {
+    const mf = fields(bytes, m.at, m.end);
+    const k = mf.find(f => f.field === 1 && f.wt === 2), v = mf.find(f => f.field === 2 && f.wt === 2);
+    if (k && text(bytes, k) === key) return v ? text(bytes, v) : '';
+  }
+  return null;
+}

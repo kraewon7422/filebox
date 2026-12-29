@@ -59,12 +59,24 @@ async function pagesOf(it, pageSpec) {
 /** OCR words of a canvas → { text, segs } with boxes as 0-1 fractions, lines joined by "\n". */
 // `both`: also every line of each raw reading (Korean-only and Korean+English). For finding and checking personal
 // details: a value one reading lost in the fusion is still searched; overlapping finds are merged later.
-async function ocrSegments(canvas, ctx, label, { both = false } = {}) {
+async function ocrSegments(canvas, ctx, label, { both = false, engine } = {}) {
   const O = await lazy.ocr();
-  const r = await O.recognize(canvas, { signal: ctx?.signal, onProgress: p => ctx?.progress?.(null, `${label} ${Math.round(p * 100)}%`) });
+  const onProgress = p => ctx?.progress?.(null, `${label} ${Math.round(p * 100)}%`);
+  const r = await O.recognize(canvas, { signal: ctx?.signal, onProgress, engine: both ? 'tesseract' : engine });
+  let lines = both ? [...r.lines, ...(r.raw?.ko || []), ...(r.raw?.mix || [])] : r.lines;
+  // v15: redaction must not miss what either engine sees: the accurate engine reads the page too, and its lines
+  // are searched as well. If it cannot load (offline before its first use), the Tesseract readings still stand.
+  if (both && O.ocrOptions.redactPaddle !== false) {
+    try {
+      const p = await O.recognize(canvas, { signal: ctx?.signal, onProgress, engine: 'paddle' });
+      lines = [...lines, ...p.lines];
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      if (!ocrSegments.warned) { ocrSegments.warned = true; ctx?.log?.(t('정확한 글자 인식 엔진을 쓰지 못해 기본 엔진으로만 찾았어요: {0}', { 0: e.message })); }
+    }
+  }
   let text = '';
   const segs = [];
-  const lines = both ? [...r.lines, ...(r.raw?.ko || []), ...(r.raw?.mix || [])] : r.lines;
   for (const [li, l] of lines.entries()) {
     if (li) text += '\n';
     for (const [wi, w] of l.words.entries()) {
@@ -329,6 +341,8 @@ defineOp({
   suggest: items => items.some(isImg),
   params: [
     { key: 'output', label: '결과', type: 'select', default: 'pdf', options: [['pdf', '검색되는 PDF'], ['txt', '텍스트 (.txt)']] },
+    // v15: PaddleOCR (accurate: 0.9% of letters wrong on hard pages, 3.8% for Tesseract) or Tesseract (smaller download)
+    { key: 'engine', label: '인식 엔진', type: 'select', default: 'paddle', options: [['paddle', '정확하게 (처음 한 번 18 MB)'], ['tesseract', '빠르게 (2 MB)']] },
     PAGES,
   ],
   async run(items, params, ctx) {
@@ -344,7 +358,7 @@ defineOp({
           const label = src.pages.length > 1 ? t('{0}: {1}/{2}쪽', { 0: it.name, 1: i + 1, 2: src.pages.length }) : it.name;
           ctx.progress(i / src.pages.length, label);
           const c = await page.draw(OCR_DPI);
-          const r = await ocrSegments(c, ctx, label);
+          const r = await ocrSegments(c, ctx, label, { engine: params.engine || 'paddle' });
           texts.push(r.text);
           if (params.output === 'pdf') {
             const small = isPdf(it) ? I.resizeCanvas(c, Math.round(Math.max(c.width, c.height) * OUT_DPI / OCR_DPI)) : c;

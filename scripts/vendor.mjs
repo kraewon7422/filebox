@@ -144,16 +144,23 @@ writeFileSync(join(out, 'libreoffice/LICENSE.txt'),
 // person = ormbg fp16 (portraits IoU 0.989), object = BiRefNet V2 lite fp16 (objects IoU 0.892).
 {
   const { createHash } = await import('node:crypto');
-  const { noCeilMode } = await import('./onnx-noceil.mjs');
+  const { noCeilMode, onnxMeta } = await import('./onnx-noceil.mjs');
   const cache = join(root, '.cache', 'models');
   mkdirSync(cache, { recursive: true });
   mkdirSync(join(out, 'bgremove'), { recursive: true });
+  mkdirSync(join(out, 'paddleocr'), { recursive: true });
   const sha = b => createHash('sha256').update(b).digest('hex');
   const MODELS = [
-    { to: 'person.onnx', url: 'https://huggingface.co/onnx-community/ormbg-ONNX/resolve/034e2d884afbab897e10e78fc5bb566b29533fd6/onnx/model_fp16.onnx',
+    { to: 'bgremove/person.onnx', url: 'https://huggingface.co/onnx-community/ormbg-ONNX/resolve/034e2d884afbab897e10e78fc5bb566b29533fd6/onnx/model_fp16.onnx',
       sha: '06e4236d2c2fae771f56b6e4723b6ed870a554b661ea4da4a74f650bbd53cf57', patched: '017770ac431da0ae1a3505f01d8fdbc222533d644831e38fa4c61ebad968009a' },
-    { to: 'object.onnx', url: 'https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K/resolve/d7cd1a5619e74af544957590039dcc3268f68eab/onnx/model_fp16.onnx',
+    { to: 'bgremove/object.onnx', url: 'https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K/resolve/d7cd1a5619e74af544957590039dcc3268f68eab/onnx/model_fp16.onnx',
       sha: 'e43369393a48ff4fd4d3ece9bc5fb42fab89a94777a2115787edae3b87891a31' },
+    // v15 accurate text recognition: PaddleOCR PP-OCRv5 (Baidu, Apache-2.0) as ONNX from RapidOCR's model store
+    // (Apache-2.0), the files rapidocr 3.10.1 itself pins. Text finding (mobile) + Korean reading (mobile).
+    { to: 'paddleocr/det.onnx', url: 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx',
+      sha: '4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae' },
+    { to: 'paddleocr/rec.onnx', url: 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile.onnx',
+      sha: 'cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b', dict: 'paddleocr/keys.txt' },
   ];
   for (const m of MODELS) {
     const file = join(cache, m.sha + '.onnx');
@@ -180,7 +187,12 @@ writeFileSync(join(out, 'libreoffice/LICENSE.txt'),
       const k = noCeilMode(buf);
       if (sha(buf) !== m.patched) { console.error('MODEL PATCH MISMATCH', m.to, k); process.exitCode = 1; continue; }
     }
-    writeFileSync(join(out, 'bgremove', m.to), buf);
+    writeFileSync(join(out, m.to), buf);
+    if (m.dict) { // the characters the reader can output, kept in the model's metadata
+      const keys = onnxMeta(buf, 'character');
+      if (!keys) { console.error('MODEL HAS NO CHARACTER LIST', m.to); process.exitCode = 1; continue; }
+      writeFileSync(join(out, m.dict), keys);
+    }
     n++; bytes += buf.length;
   }
   const MIT = (who) => `MIT License\n\nCopyright (c) ${who}\n\n` +
@@ -209,6 +221,13 @@ writeFileSync(join(out, 'libreoffice/LICENSE.txt'),
     'object.onnx: BiRefNet V2 lite (DIS5K) by Peng Zheng et al., MIT License, Copyright (c) 2025 Peng Zheng.\n' +
     '  Source: https://huggingface.co/ZhengPeng7/BiRefNet-V2_lite-DIS5K (onnx/model_fp16.onnx, revision d7cd1a5), unmodified.\n' +
     '\n==== object.onnx ====\n' + MIT('2025 Peng Zheng') + '\n==== person.onnx ====\n' + APACHE);
+  writeFileSync(join(out, 'paddleocr/LICENSE.txt'),
+    'det.onnx, rec.onnx: PaddleOCR PP-OCRv5 models (ch_PP-OCRv5_det_mobile, korean_PP-OCRv5_rec_mobile),\n' +
+    '  Copyright (c) Baidu / PaddlePaddle Authors, Apache License 2.0 (https://github.com/PaddlePaddle/PaddleOCR).\n' +
+    '  ONNX conversion by RapidOCR (RapidAI), Apache License 2.0: https://www.modelscope.cn/models/RapidAI/RapidOCR\n' +
+    '  (revision v3.10.0), unmodified. keys.txt is the character list stored in rec.onnx\'s metadata.\n' +
+    '  The text-finding and reading steps in js/core/paddle.js and js/workers/paddleocr.worker.js follow RapidOCR\'s\n' +
+    '  processing (Apache-2.0, https://github.com/RapidAI/RapidOCR).\n\n' + APACHE);
 }
 // The HWP parser is our own file (copied from hwp-mcp); it lives in js/py/, not vendor/.
-console.log(`vendor: ${n}/${FILES.length + 2} entries, ${(bytes / 1048576).toFixed(1)} MB`);
+console.log(`vendor: ${n}/${FILES.length + 4} entries, ${(bytes / 1048576).toFixed(1)} MB`);

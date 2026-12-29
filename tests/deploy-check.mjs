@@ -97,8 +97,10 @@ try {
   await upload(['office.docx']);
   const office = await run('office-to-pdf', [await idOf('office.docx')]).catch(e => String(e));
   check(Array.isArray(office) && office[0]?.size > 1000, `Office engine (LibreOffice): ${Array.isArray(office) ? `${office[0].name} ${office[0].size} B` : office}`);
-  const ocr = await run('ocr', [await idOf('img.jpg')], { output: 'txt' }).catch(e => String(e));
+  const ocr = await run('ocr', [await idOf('img.jpg')], { output: 'txt', engine: 'tesseract' }).catch(e => String(e));
   check(Array.isArray(ocr), `OCR engine (tesseract): ${Array.isArray(ocr) ? 'ok' : ocr}`);
+  const ocrP = await run('ocr', [await idOf('img.jpg')], { output: 'txt', engine: 'paddle' }).catch(e => String(e));
+  check(Array.isArray(ocrP), `OCR engine (PaddleOCR models + onnxruntime): ${Array.isArray(ocrP) ? 'ok' : ocrP}`);
   const bg = await run('img-bg-remove', [await idOf('img.jpg')], { subject: 'person', output: 'png' }).catch(e => String(e));
   check(Array.isArray(bg) && bg[0]?.size > 1000, `background removal (onnxruntime + model): ${Array.isArray(bg) ? `${bg[0].name} ${bg[0].size} B` : bg}`);
 

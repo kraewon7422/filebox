@@ -343,6 +343,34 @@ export function bagErr(truth, got) {
   for (const [c, k] of b) extra += Math.max(0, k - (a.get(c) || 0));
   return n ? Math.max(miss, extra) / n : 0;
 }
+/** v15 order-free word error: words (split at spaces and line ends) missing or extra, over the truth's word count.
+ * A wrong space (붙여 쓴 낱말, 띄어 쓴 음절) breaks words, so this counts spacing as well as letters. */
+export function wordErr(truth, got) {
+  const count = s => { const m = new Map(); for (const w of s.split(/\s+/).filter(Boolean)) m.set(w, (m.get(w) || 0) + 1); return m; };
+  const a = count(truth), b = count(got);
+  let miss = 0, extra = 0, n = 0;
+  for (const [w, k] of a) { n += k; miss += Math.max(0, k - (b.get(w) || 0)); }
+  for (const [w, k] of b) extra += Math.max(0, k - (a.get(w) || 0));
+  return n ? Math.max(miss, extra) / n : 0;
+}
+/** v15 spacing error: the letters of both texts are aligned (longest common subsequence); between each two letters
+ * that follow each other in both, the truth either has a space (or line end) or not — the share of those places
+ * where the reading disagrees. Letters only one side has are skipped, so this is spacing alone. */
+export function spaceErr(truth, got) {
+  const split = t => { const ch = [], gap = []; let sp = false; for (const c of t) { if (/\s/.test(c)) { sp = true; continue; } ch.push(c); gap.push(sp); sp = false; } return { ch, gap }; };
+  const A = split(truth), B = split(got), n = A.ch.length, m = B.ch.length;
+  if (!n || !m) return 0;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A.ch[i] === B.ch[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, pi = -1, pj = -1, places = 0, wrong = 0;
+  while (i < n && j < m) {
+    if (A.ch[i] === B.ch[j]) {
+      if (pi === i - 1 && pj === j - 1 && pi >= 0) { places++; if (A.gap[i] !== B.gap[j]) wrong++; }
+      pi = i; pj = j; i++; j++;
+    } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  return places ? wrong / places : 0;
+}
 /** per kind (name without the page prefix) and overall means of { cer, bag } */
 export function summarize(pages) {
   const kinds = {};

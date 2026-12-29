@@ -5,7 +5,7 @@ font; this one is closer to what people actually photograph and scan.
 Fonts come from this PC's Windows fonts folder; the pages are only for local measuring (bench/corpus is not
 committed). Run:  python bench/make_ocr2.py
 """
-import io, json, math, random
+import io, json, math, os, random
 from pathlib import Path
 
 import cv2
@@ -13,7 +13,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "corpus" / "ocr2"
+# OCR_SET=ocr3 makes a held-out set: another seed and every page kind in another font (rules fitted on ocr2/ocr
+# are checked on pages they never saw)
+SET = os.environ.get("OCR_SET", "ocr2")
+OUT = ROOT / "corpus" / SET
 WF = Path("C:/Windows/Fonts")
 FONTS = {
     "batang": (WF / "batang.ttc", 0), "gulim": (WF / "gulim.ttc", 0), "dotum": (WF / "gulim.ttc", 2),
@@ -21,8 +24,12 @@ FONTS = {
     "hanbatang": (WF / "HANBatang.ttf", 0), "hgothic": (WF / "Hancom Gothic Regular.ttf", 0),
     "h2gtrm": (WF / "H2GTRM.TTF", 0), "h2mjsm": (WF / "H2MJSM.TTF", 0),
 }
-rng = random.Random(20261230)
-nrng = np.random.default_rng(20261230)
+SEED = 20261230 if SET == "ocr2" else 777
+rng = random.Random(SEED)
+nrng = np.random.default_rng(SEED)
+SWAP = {} if SET == "ocr2" else {"batang": "hanbatang", "hanbatang": "batang", "gulim": "malgun", "nanum": "dotum", "hgothic": "nanum",
+                                   "h2mjsm": "batang", "h2gtrm": "malgunbd", "dotum": "gulim", "malgun": "hgothic"}
+F = lambda k: SWAP.get(k, k)
 
 # varied sentences: school, news, science, everyday; numbers, dates, units, brackets, a few English words
 S = [
@@ -217,17 +224,17 @@ def main():
         else: img.save(OUT / fn)
         truth[fn] = "\n".join(lines)
     for i in range(2):
-        img, ls = page("batang", 9, n=16, title="가정통신문", title_key="hanbatang"); put(f"p{i}-serif-small", img, ls)
-        img, ls = page("gulim", 10, cols=2, n=18, title="주간 학습 안내"); put(f"p{i}-twocol", img, ls)
+        img, ls = page(F("batang"), 9, n=16, title="가정통신문", title_key=F("hanbatang")); put(f"p{i}-serif-small", img, ls)
+        img, ls = page(F("gulim"), 10, cols=2, n=18, title="주간 학습 안내"); put(f"p{i}-twocol", img, ls)
         img, ls = table_page(); put(f"p{i}-table", img, ls)
-        img, ls = page("nanum", 10, n=14, title="안내 말씀"); put(f"p{i}-lowcontrast", tint(img, (120, 112, 100), (236, 226, 200)), ls)
-        img, ls = page("hgothic", 11, n=12, title="오늘의 기록"); put(f"p{i}-dark", tint(img, (225, 225, 230), (30, 32, 38)), ls)
+        img, ls = page(F("nanum"), 10, n=14, title="안내 말씀"); put(f"p{i}-lowcontrast", tint(img, (120, 112, 100), (236, 226, 200)), ls)
+        img, ls = page(F("hgothic"), 11, n=12, title="오늘의 기록"); put(f"p{i}-dark", tint(img, (225, 225, 230), (30, 32, 38)), ls)
         img, ls = screenshot(); put(f"p{i}-screen", img, ls)
-        img, ls = page("h2mjsm", 10, n=14, title="탐구 보고서", title_key="h2gtrm"); put(f"p{i}-photo", photo(img, seed=i), ls, "jpg")
-        img, ls = page("dotum", 10, n=14, title="실험 결과 정리"); put(f"p{i}-photo-shadow", photo(img, strong=True, seed=i), ls, "jpg")
-        img, ls = page("malgun", 8, dpi=150, n=16, title="회의록"); put(f"p{i}-lowres-small", img, ls)
+        img, ls = page(F("h2mjsm"), 10, n=14, title="탐구 보고서", title_key=F("h2gtrm")); put(f"p{i}-photo", photo(img, seed=i), ls, "jpg")
+        img, ls = page(F("dotum"), 10, n=14, title="실험 결과 정리"); put(f"p{i}-photo-shadow", photo(img, strong=True, seed=i), ls, "jpg")
+        img, ls = page(F("malgun"), 8, dpi=150, n=16, title="회의록"); put(f"p{i}-lowres-small", img, ls)
     (OUT / "truth.json").write_text(json.dumps(truth, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"ocr2: {len(truth)} pages → {OUT}")
+    print(f"{SET}: {len(truth)} pages → {OUT}")
 
 
 if __name__ == "__main__":
