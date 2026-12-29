@@ -101,6 +101,26 @@ try {
   const bg = await run('img-bg-remove', [await idOf('img.jpg')], { subject: 'person', output: 'png' }).catch(e => String(e));
   check(Array.isArray(bg) && bg[0]?.size > 1000, `background removal (onnxruntime + model): ${Array.isArray(bg) ? `${bg[0].name} ${bg[0].size} B` : bg}`);
 
+  // v12: the multi-threaded video engine (vendor/ffmpeg/core-mt) and our own GIF encoder
+  await upload(['sample-720p.mp4']);
+  const vid = await run('video-convert', [await idOf('sample-720p.mp4')], { format: 'mp4', height: '360', quality: 'high' }).catch(e => String(e));
+  const threads = await page.evaluate(async b => (await import(b + 'js/ops/media.js')).engines.threads, base);
+  check(Array.isArray(vid) && vid[0]?.size > 1000 && threads > 1, `video engine on ${threads} cores: ${Array.isArray(vid) ? `${vid[0].name} ${vid[0].size} B` : vid}`);
+  // from the H.264 file just made (the sample itself is MPEG-4 part 2, which browsers can not decode)
+  const gif = await run('make-gif', [await idOf(vid[0]?.name)], { start: '0', length: 1, width: '320', fps: '8' }).catch(e => String(e));
+  const gifEngine = await page.evaluate(async b => (await import(b + 'js/ops/media.js')).engines.gif, base);
+  check(Array.isArray(gif) && gif[0]?.size > 1000 && gifEngine === 'own', `GIF encoder (${gifEngine}): ${Array.isArray(gif) ? `${gif[0].size} B` : gif}`);
+  // v13: previews draw real pages (pdf.js) in the info window
+  const pv = await page.evaluate(async () => {
+    const it = window.filebox.state.items.find(i => i.name === 'sample-3p.pdf');
+    document.querySelector(`.item[data-id="${it.id}"] .item-actions button`).click();
+    for (let k = 0; k < 300; k++) { if (document.querySelector('#sheetBody .pv-page canvas')) break; await new Promise(r => setTimeout(r, 100)); }
+    const n = document.querySelectorAll('#sheetBody .pv-page canvas').length;
+    document.getElementById('sheet').close();
+    return n;
+  });
+  check(pv >= 1, `PDF preview drew ${pv} page(s)`);
+
   // transfer: no share server here → the published-site mode. A local relay stands in for the public ones;
   // the phone is a second browser profile that opens the QR address (a real page load with ?join=).
   const relay = await miniRelay();
