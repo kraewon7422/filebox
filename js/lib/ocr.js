@@ -12,7 +12,7 @@
 // The workers are kept while the page is open (the language data is read once) and freed after 90 s unused.
 // Runs are taken one at a time (both workers serve each run).
 
-import { toGray, removeRules, blankRow } from '../core/ocrprep.js';
+import { toGray, removeRules, blankRow, unevenLight } from '../core/ocrprep.js';
 
 const V = new URL('../../vendor/tesseract/', import.meta.url);
 /** v15 switches (bench and tests compare with and without) */
@@ -228,42 +228,59 @@ export function pickWord(ko, mix) {
     if (mix.conf >= 85 && mix.conf >= ko.conf) return mix;
     return ko.conf >= mix.conf - 10 ? ko : mix;
   }
-  if (!kH && !mH && LATIN2.test(mix.text) && !LATIN2.test(ko.text)) return mix; // Korean model cannot spell English
+  // the Korean model cannot spell English; but a number it read surely ("2024") is not to become letters ("ZOZA")
+  if (!kH && !mH && LATIN2.test(mix.text) && !LATIN2.test(ko.text) && mix.conf >= ko.conf - (/\d/.test(ko.text) ? 10 : 15)) return mix;
   if (!kH && mH) return mix.conf >= ko.conf - 5 ? mix : ko;
   return mix.conf > ko.conf ? mix : ko;
 }
 const share = (a, b) => overlap(a, b) / Math.min(area(a), area(b));
 const union = bs => ({ x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1)) });
+/** each box covers most (60%) of the other: a whole word against a whole word, not a word against a piece of it */
+const sameSpan = (a, b) => overlap(a, b) >= 0.6 * Math.max(area(a), area(b)) || (overlap(a, b) >= 0.6 * area(a) && overlap(a, b) >= 0.6 * area(b));
 /**
  * Each kept line's words, chosen against the other reading. Words are matched by place: one kept word to one other
  * word, or several kept words (scraps) that all lie on one other word, or one kept word over several other words.
- * A group is compared as a whole (texts joined, confidence the lowest) and replaced as a whole.
+ * A group is compared as a whole (texts joined, confidence the lowest) and replaced as a whole. Checked page-wide:
+ * an other-reading word that also lies on a kept word outside the group (on this line or another) is not used, and
+ * every other-reading word is used at most once.
  */
 export function refineWords(lines, raw) {
   const pool = { ko: raw.ko.flatMap(l => l.words), mix: raw.mix.flatMap(l => l.words) };
-  return lines.map(l => {
-    const other = pool[l.from === 'mix' ? 'ko' : 'mix'];
-    if (!other?.length || !l.words?.length) return l;
-    const cands = l.words.map(w => other.filter(o => share(w.box, o.box) > 0.5));
+  // every kept word on the page, with the other-reading words lying on it
+  const kept = lines.flatMap((l, li) => (l.words || []).map((w, wi) => ({ w, li, wi })));
+  const onOther = new Map(); // other word → kept words it lies on
+  for (const k of kept) {
+    const other = pool[lines[k.li].from === 'mix' ? 'ko' : 'mix'] || [];
+    k.cands = other.filter(o => share(k.w.box, o.box) > 0.5);
+    for (const o of k.cands) { if (!onOther.has(o)) onOther.set(o, []); onOther.get(o).push(k.w); }
+  }
+  const used = new Set();
+  const byLine = lines.map(() => []);
+  for (const k of kept) byLine[k.li].push(k);
+  return lines.map((l, li) => {
+    const ks = byLine[li];
+    if (!ks.length) return l;
     const out = [];
     let changed = false;
-    for (let i = 0; i < l.words.length;) {
-      const c = cands[i];
-      if (!c.length) { out.push(l.words[i++]); continue; }
+    for (let i = 0; i < ks.length;) {
+      const c = ks[i].cands;
+      if (!c.length) { out.push(ks[i++].w); continue; }
       // the run of kept words that point at exactly the same other words
       let j = i + 1;
-      while (j < l.words.length && cands[j].length === c.length && cands[j].every((o, k) => o === c[k])) j++;
-      const mine = l.words.slice(i, j);
-      // the other words must not reach outside this run
-      const clean = c.every(o => l.words.every((x, k) => (k >= i && k < j) || share(x.box, o.box) <= 0.5));
-      if (!clean || (mine.length > 1 && c.length > 1)) { out.push(...mine); i = j; continue; }
-      const join = ws => ({ text: ws.map(w => w.text).join(ws.length > 1 && ws.every(w => HANGUL.test(w.text)) ? '' : ' '), conf: Math.min(...ws.map(w => w.conf)), box: union(ws.map(w => w.box)), scraps: true });
-      const a = mine.length === 1 ? mine[0] : join(mine), b = c.length === 1 ? c[0] : join(c);
-      const [ko, mix] = l.from === 'mix' ? [b, a] : [a, b];
-      const best = pickWord(ko, mix);
-      if (best === a) out.push(...mine);
-      else { changed = true; out.push(...(c.length === 1 ? [{ ...c[0] }] : c.map(o => ({ ...o })))); }
+      while (j < ks.length && ks[j].cands.length === c.length && ks[j].cands.every((o, n) => o === c[n])) j++;
+      const mine = ks.slice(i, j).map(k => k.w);
       i = j;
+      const clean = c.every(o => !used.has(o) && onOther.get(o).every(x => mine.includes(x)));
+      if (!clean || (mine.length > 1 && c.length > 1)) { out.push(...mine); continue; }
+      const scraps = ws => ws.length > 1 && ws.every(w => (w.text.match(/[가-힣]/g) || []).length <= 1);
+      const join = ws => ({ text: ws.map(w => w.text).join(ws.length > 1 && ws.every(w => HANGUL.test(w.text)) ? '' : ' '), conf: Math.min(...ws.map(w => w.conf)), box: union(ws.map(w => w.box)), scraps: scraps(ws) });
+      const sorted = [...c].sort((p, q) => p.box.x0 - q.box.x0);
+      const a = mine.length === 1 ? mine[0] : join(mine), b = sorted.length === 1 ? sorted[0] : join(sorted);
+      if (!sameSpan(a.box, b.box)) { out.push(...mine); continue; } // a piece of a word does not replace the word
+      const [ko, mix] = l.from === 'mix' ? [b, a] : [a, b];
+      if (pickWord(ko, mix) === a) { out.push(...mine); continue; }
+      changed = true;
+      for (const o of sorted) { used.add(o); out.push({ text: o.text, conf: o.conf, box: o.box }); }
     }
     return changed ? { ...l, words: out, text: out.map(w => w.text).join(' ') } : l;
   });
@@ -286,6 +303,9 @@ async function run(image, onProgress, signal) {
     // row near the middle. Lines keep the Korean reading's order (fuseLines), so the cut does not change the text.
     const cut = mix2 && prep.gray && ocrOptions.split !== false ? blankRow(prep.gray, image.width, image.height) : 0;
     const pcKeep = pc;
+    // v15: Sauvola (local) thresholding for unevenly lit pages, Tesseract's default Otsu for the rest (see ocrprep)
+    const method = ocrOptions.prep && prep.gray && unevenLight(prep.gray, image.width, image.height) ? '2' : '0';
+    await Promise.all([ko, mix, mix2].filter(Boolean).map(w => w.threshold === method ? null : w.setParameters({ thresholding_method: method }).then(() => { w.threshold = method; })));
     if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
     // a cancel or a dead worker must not hold the queue: race the run, and on either drop the engines
     let timer, onAbort;
