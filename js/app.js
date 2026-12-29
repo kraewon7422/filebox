@@ -404,6 +404,28 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !new
 
 applyStatic();
 initThemeMenu();
+
+// The toolbox is sticky and scrolls on its own. Its height follows where it really starts on screen (below the
+// header at first, 12 px from the top once the page has scrolled), so its last drawer is always inside the window.
+function fitPanel() {
+  const panel = document.querySelector('.panel');
+  if (!panel) return;
+  const narrow = matchMedia('(max-width: 860px)'); // there the toolbox is not sticky and needs no height
+  let raf = 0, last = '';
+  const fit = () => {
+    raf = 0;
+    if (narrow.matches) return;
+    const v = `${Math.max(12, Math.round(panel.getBoundingClientRect().top))}px`;
+    if (v !== last) { last = v; panel.style.setProperty('--panel-top', v); } // on the panel only: no restyle of the page
+  };
+  const soon = () => { if (!raf) raf = requestAnimationFrame(fit); };
+  addEventListener('scroll', soon, { passive: true });
+  addEventListener('resize', soon);
+  narrow.addEventListener('change', soon);
+  new ResizeObserver(soon).observe(document.querySelector('.top') || document.body); // header wraps on narrow windows
+  fit();
+}
+fitPanel();
 wireInput();
 render();
 

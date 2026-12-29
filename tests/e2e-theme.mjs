@@ -42,6 +42,37 @@ const contrasts = page => page.evaluate(() => {
 });
 
 export default async function ({ browser, test, eq, ok }) {
+  await test('theme: the toolbox ends inside the window and its last drawer (transfer) is reachable, in every theme', async () => {
+    const page = await openApp(browser);
+    for (const [w, h] of [[1440, 900], [1280, 720]]) {
+      await page.setViewport({ width: w, height: h });
+      for (const th of THEMES) {
+        await page.evaluate(t => window.filebox.theme.set(t), th);
+        await page.evaluate(() => scrollTo(0, 0));
+        await new Promise(r => setTimeout(r, 120));
+        const r = await page.evaluate(() => {
+          const p = document.querySelector('.panel'), b0 = p.getBoundingClientRect().bottom;
+          p.scrollTop = p.scrollHeight;
+          const last = [...p.querySelectorAll('.drawer')].at(-1).getBoundingClientRect();
+          const track = getComputedStyle(p).scrollbarColor;
+          return { b0, lastBottom: last.bottom, vh: innerHeight, track };
+        });
+        ok(r.b0 <= r.vh, `${w}x${h} ${th}: panel ends at ${r.b0} > ${r.vh}`);
+        ok(r.lastBottom <= r.vh, `${w}x${h} ${th}: last drawer ends at ${r.lastBottom} > ${r.vh}`);
+        ok(/transparent|rgba\(0, 0, 0, 0\)/.test(r.track), `${th}: scrollbar track is see-through (${r.track})`);
+        // the page must not grow while it scrolls (the panel's outer height stays the same)
+        const grow = await page.evaluate(async () => {
+          const h0 = document.documentElement.scrollHeight;
+          for (let k = 0; k < 4; k++) { scrollTo(0, 1e6); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }
+          const h1 = document.documentElement.scrollHeight; scrollTo(0, 0);
+          return [h0, h1];
+        });
+        eq(grow[1], grow[0], `${w}x${h} ${th}: page height changed while scrolling`);
+      }
+    }
+    await page.evaluate(() => { window.filebox.theme.set('wood'); localStorage.removeItem('filebox-theme'); }); // leave the default for the next tests
+    await page.close();
+  });
   await test('theme: palette menu by mouse and keyboard; the choice survives a reload; no flash of wood', async () => {
     const page = await openApp(browser);
     eq(await page.evaluate(() => document.documentElement.dataset.theme), 'wood', 'default');

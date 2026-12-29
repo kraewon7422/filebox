@@ -77,14 +77,15 @@
 }
 
 /* ───── themes (palette button). wood = the default above (follows the system's dark mode). ───── */
-/* 대리석: polished white Carrara, grey veins (assets/marble.webp, our own procedural render), verde accent */
+/* 대리석: polished ivory marble, fine warm-grey veins (assets/marble.webp, our own procedural render), verde accent */
 :root[data-theme=marble] {
-  --paper: oklch(97.8% 0.002 85);
-  --paper-2: oklch(94.5% 0.003 85);
-  --card: oklch(99.4% 0.0015 85);
-  --wood: oklch(95% 0.003 80);
-  --wood-2: oklch(83% 0.006 70);
-  --wood-ink: oklch(27% 0.01 60);
+  /* v12: polished ivory marble (not paper white): every surface leans a touch warm */
+  --paper: oklch(97.2% 0.009 88);
+  --paper-2: oklch(93.8% 0.012 85);
+  --card: oklch(99% 0.006 88);
+  --wood: oklch(94.6% 0.012 84);
+  --wood-2: oklch(82% 0.018 74);
+  --wood-ink: oklch(27% 0.014 60);
   --ink: oklch(20% 0.008 60);
   --ink-2: oklch(37% 0.008 60);
   --ink-3: oklch(48% 0.008 60);
@@ -96,26 +97,27 @@
   --grain-strong: url(assets/marble.webp);
   --grain-size: cover;
   --tex-size: cover;
-  --grain-op: .95;
+  --grain-op: .82;
   --panel-ring: rgb(255 255 255 / .75);
   --drawer-front: color-mix(in oklch, var(--wood) 35%, var(--card));
   --head-hover: rgb(255 255 255 / .7);
   --backdrop: rgb(28 28 30 / .4);
   --shadow: 0 1px 0 rgb(255 255 255 / .9) inset, 0 1px 2px rgb(30 30 35 / .06), 0 8px 22px -12px rgb(30 30 35 / .22);
 }
-/* Black & White: ink and paper only. Wood surfaces turn black; danger stays red (it means something). */
+/* Black & White, v12: a printed page. Bench and toolbox are both white sheets framed by the same black rule, so neither
+   side outweighs the other; grey only marks surfaces (drawer fronts, icon tiles). Danger stays red (it means something). */
 :root[data-theme=mono] {
-  --paper: oklch(98.6% 0 0);
-  --paper-2: oklch(94% 0 0);
+  --paper: oklch(97.4% 0 0);
+  --paper-2: oklch(93.6% 0 0);
   --card: oklch(100% 0 0);
-  --wood: oklch(15% 0 0);
-  --wood-2: oklch(6% 0 0);
-  --wood-ink: oklch(98% 0 0);
+  --wood: oklch(100% 0 0);
+  --wood-2: oklch(13% 0 0);
+  --wood-ink: oklch(12% 0 0);
   --ink: oklch(12% 0 0);
   --ink-2: oklch(30% 0 0);
   --ink-3: oklch(41% 0 0);
-  --line: rgb(0 0 0 / .16);
-  --line-2: rgb(0 0 0 / .42);
+  --line: rgb(0 0 0 / .14);
+  --line-2: rgb(0 0 0 / .4);
   --stamp: oklch(12% 0 0);
   --stamp-edge: oklch(0% 0 0);
   --focus: oklch(55% 0 0);
@@ -126,12 +128,19 @@
   --grain: none;
   --grain-strong: none;
   --grain-op: 0;
-  --panel-ring: rgb(255 255 255 / .1);
-  --drawer-front: oklch(21% 0 0);
-  --head-hover: rgb(255 255 255 / .16);
+  --panel-ring: transparent;
+  --drawer-front: oklch(95.5% 0 0);
+  --head-hover: oklch(91% 0 0);
   --backdrop: rgb(0 0 0 / .55);
-  --shadow: 0 1px 2px rgb(0 0 0 / .08), 0 6px 18px -12px rgb(0 0 0 / .3);
+  --shadow: none;
 }
+:root[data-theme=mono] .tray, :root[data-theme=mono] .panel { border: 1.5px solid var(--ink); box-shadow: none; }
+:root[data-theme=mono] .drawer { border-color: var(--ink); box-shadow: none; }
+:root[data-theme=mono] .drawer-front { border-bottom-color: var(--ink); }
+:root[data-theme=mono] .drawer-front .handle { background: var(--ink); box-shadow: none; }
+:root[data-theme=mono] .drawer-front .count { opacity: 1; }
+:root[data-theme=mono] .seg button[aria-pressed=true] { box-shadow: 0 0 0 1.5px var(--ink); } /* no soft shadow here: a rule marks the pick */
+:root[data-theme=mono] .brand .mark { background: var(--ink); color: var(--card); }
 :root[data-theme=mono] .ext[data-kind] { background: var(--paper-2); color: var(--ink); border-color: var(--line-2); }
 :root[data-theme=mono] .ext[data-kind=executable] { background: var(--danger-bg); color: var(--danger); }
 /* 밤: neutral charcoal, one amber accent with dark text on it */
@@ -203,7 +212,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* desk: bench (files) + toolbox (tools) */
 .desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); gap: 24px; min-height: 0; align-items: start; padding-bottom: 20px; }
 .tray { min-width: 0; padding: 20px; border-radius: 16px; background: color-mix(in oklch, var(--card) 82%, transparent); border: 1px solid var(--line); box-shadow: var(--shadow); }
-.panel { min-width: 0; position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain; padding: 18px; border-radius: 16px; background: var(--wood); background-image: linear-gradient(color-mix(in oklch, var(--wood) 55%, transparent), color-mix(in oklch, var(--wood) 55%, transparent)), var(--grain-strong); background-size: auto, var(--tex-size); background-blend-mode: normal, var(--blend); border: 1px solid var(--wood-2); box-shadow: inset 0 0 0 4px var(--panel-ring), var(--shadow); }
+.panel { min-width: 0; position: sticky; top: 12px; max-height: calc(100dvh - var(--panel-top, 96px) - 12px); margin-bottom: calc(var(--panel-top, 96px) - 12px); /* outer height stays 100dvh - 24px, so the page does not grow while it scrolls */ overflow: auto; scrollbar-gutter: stable both-edges; overscroll-behavior: contain; padding: 18px; border-radius: 16px; background: var(--wood); background-image: linear-gradient(color-mix(in oklch, var(--wood) 55%, transparent), color-mix(in oklch, var(--wood) 55%, transparent)), var(--grain-strong); background-size: auto, var(--tex-size); background-blend-mode: normal, var(--blend); border: 1px solid var(--wood-2); box-shadow: inset 0 0 0 4px var(--panel-ring), var(--shadow); }
+/* scrollbars: thin, on a see-through track, in the theme's own ink (no white strip beside a dark or wooden panel) */
+html { scrollbar-color: color-mix(in oklch, var(--ink) 28%, transparent) var(--paper); }
+.panel { scrollbar-width: thin; scrollbar-color: color-mix(in oklch, var(--wood-ink) 26%, transparent) transparent; }
+.panel:hover { scrollbar-color: color-mix(in oklch, var(--wood-ink) 45%, transparent) transparent; }
 .tray-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .tray-head h2, .panel > h2 { font-size: var(--fs-3); font-weight: 700; }
 .panel > h2 { color: var(--wood-ink); }
@@ -343,7 +356,7 @@ dialog::backdrop { background: var(--backdrop); }
   .top { padding: 16px 0 12px; }
   .desk { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .tray, .panel { padding: 14px; border-radius: 14px; }
-  .panel { position: static; max-height: none; overflow: visible; }
+  .panel { position: static; max-height: none; margin-bottom: 0; overflow: visible; }
   .drop { grid-template-columns: auto minmax(0, 1fr); padding: 18px 16px; }
   .drop-btn { grid-column: 1 / -1; width: 100%; }
   .has-items .drop-btn { display: none; }
