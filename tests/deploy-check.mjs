@@ -46,7 +46,8 @@ const server = http.createServer((req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}${PREFIX}`;
 
-const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
+// protocolTimeout: the first Office conversion in an empty cache downloads and starts a 250 MB engine
+const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, protocolTimeout: 600_000 });
 const bad = [];
 let failed = 0;
 const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) failed++; };
@@ -107,7 +108,7 @@ try {
   const threads = await page.evaluate(async b => (await import(b + 'js/ops/media.js')).engines.threads, base);
   check(Array.isArray(vid) && vid[0]?.size > 1000 && threads > 1, `video engine on ${threads} cores: ${Array.isArray(vid) ? `${vid[0].name} ${vid[0].size} B` : vid}`);
   // from the H.264 file just made (the sample itself is MPEG-4 part 2, which browsers can not decode)
-  const gif = await run('make-gif', [await idOf(vid[0]?.name)], { start: '0', length: 1, width: '320', fps: '8' }).catch(e => String(e));
+  const gif = !Array.isArray(vid) ? 'no video to make it from' : await run('make-gif', [await idOf(vid[0].name)], { start: '0', length: 1, width: '320', fps: '8' }).catch(e => String(e));
   const gifEngine = await page.evaluate(async b => (await import(b + 'js/ops/media.js')).engines.gif, base);
   check(Array.isArray(gif) && gif[0]?.size > 1000 && gifEngine === 'own', `GIF encoder (${gifEngine}): ${Array.isArray(gif) ? `${gif[0].size} B` : gif}`);
   // v13: previews draw real pages (pdf.js) in the info window
