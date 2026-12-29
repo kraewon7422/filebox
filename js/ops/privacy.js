@@ -59,20 +59,24 @@ async function pagesOf(it, pageSpec) {
 /** OCR words of a canvas → { text, segs } with boxes as 0-1 fractions, lines joined by "\n". */
 // `both`: also every line of each raw reading (Korean-only and Korean+English). For finding and checking personal
 // details: a value one reading lost in the fusion is still searched; overlapping finds are merged later.
+const warnedJobs = new WeakSet(); // jobs (ctx) already told that the accurate engine could not be used
 async function ocrSegments(canvas, ctx, label, { both = false, engine } = {}) {
   const O = await lazy.ocr();
-  const onProgress = p => ctx?.progress?.(null, `${label} ${Math.round(p * 100)}%`);
+  const twoEngines = both && O.ocrOptions.redactPaddle !== false;
+  // with two engines the label runs 0-50% for the first and 50-100% for the second, never back to 0
+  const prog = (from, span) => p => ctx?.progress?.(null, `${label} ${Math.round((from + span * p) * 100)}%`);
+  const onProgress = twoEngines ? prog(0, 0.5) : prog(0, 1);
   const r = await O.recognize(canvas, { signal: ctx?.signal, onProgress, engine: both ? 'tesseract' : engine });
   let lines = both ? [...r.lines, ...(r.raw?.ko || []), ...(r.raw?.mix || [])] : r.lines;
   // v15: redaction must not miss what either engine sees: the accurate engine reads the page too, and its lines
   // are searched as well. If it cannot load (offline before its first use), the Tesseract readings still stand.
-  if (both && O.ocrOptions.redactPaddle !== false) {
+  if (twoEngines) {
     try {
-      const p = await O.recognize(canvas, { signal: ctx?.signal, onProgress, engine: 'paddle' });
+      const p = await O.recognize(canvas, { signal: ctx?.signal, onProgress: prog(0.5, 0.5), engine: 'paddle' });
       lines = [...lines, ...p.lines];
     } catch (e) {
       if (e?.name === 'AbortError') throw e;
-      if (!ocrSegments.warned) { ocrSegments.warned = true; ctx?.log?.(t('정확한 글자 인식 엔진을 쓰지 못해 기본 엔진으로만 찾았어요: {0}', { 0: e.message })); }
+      if (ctx && !warnedJobs.has(ctx)) { warnedJobs.add(ctx); ctx.log?.(t('정확한 글자 인식 엔진을 쓰지 못해 기본 엔진으로만 찾았어요: {0}', { 0: e.message })); }
     }
   }
   let text = '';
@@ -81,8 +85,11 @@ async function ocrSegments(canvas, ctx, label, { both = false, engine } = {}) {
     if (li) text += '\n';
     for (const [wi, w] of l.words.entries()) {
       if (wi) text += ' ';
+      // finding values to paint over: the accurate engine's wider box that covers whole glyphs; a text layer keeps
+      // the snug box, whose gaps a PDF reader turns into spaces
+      const bx = (both && w.cover) || w.box;
       segs.push({ start: text.length, end: text.length + w.text.length, src: 'ocr', fused: li < r.lines.length,
-        box: { x0: w.box.x0 / canvas.width, y0: w.box.y0 / canvas.height, x1: w.box.x1 / canvas.width, y1: w.box.y1 / canvas.height } });
+        box: { x0: bx.x0 / canvas.width, y0: bx.y0 / canvas.height, x1: bx.x1 / canvas.width, y1: bx.y1 / canvas.height } });
       text += w.text;
     }
   }

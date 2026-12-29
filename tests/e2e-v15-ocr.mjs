@@ -59,6 +59,24 @@ export default async function ({ browser, test, eq, ok }) {
     eq(got, [...LEFT, ...RIGHT]);
   });
 
+  await test('v15 OCR: a page turned a quarter clockwise is still read', async () => {
+    await page.evaluate(async lines => {
+      await document.fonts.load('32px Pretendard');
+      const c = document.createElement('canvas'); c.width = 1400; c.height = 300;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = '#111'; g.font = '32px Pretendard'; g.textBaseline = 'top';
+      lines.forEach((l, i) => g.fillText(l, 60, 60 + i * 70));
+      const r = document.createElement('canvas'); r.width = c.height; r.height = c.width;
+      const h = r.getContext('2d');
+      h.translate(r.width, 0); h.rotate(Math.PI / 2); h.drawImage(c, 0, 0); // text now runs top to bottom
+      await window.filebox.addFiles([{ name: 'sideways.png', blob: await new Promise(res => r.toBlob(res, 'image/png')) }]);
+    }, LINES);
+    const text = await ocrTxt(page, 'sideways.png');
+    const sq = s => s.replace(/\s/g, '');
+    for (const l of LINES) ok(sq(text).includes(sq(l)), `${l}\n--- got:\n${text}`);
+  });
+
   await test('v15 OCR: the fast engine still works when chosen', async () => {
     const text = await ocrTxt(page, 'spacing.png', { engine: 'tesseract' });
     ok(text.replace(/\s/g, '').includes('측정값의평균을기록했다'), text);

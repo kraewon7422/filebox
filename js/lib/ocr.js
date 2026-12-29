@@ -88,7 +88,8 @@ function paddleWorker() {
     if (!j) return;
     if ('progress' in data) { j.onProgress?.(data.progress); return; }
     paddleJobs.delete(data.id);
-    if (data.ok) j.resolve(data); else j.reject(new Error(data.error));
+    if (data.ok) j.resolve(data);
+    else { j.reject(new Error(data.error)); stopPaddle(new Error(data.error)); } // a failed engine (out of memory) is not reused
   };
   paddle.onerror = e => {
     for (const j of paddleJobs.values()) j.reject(new Error(`글자 인식 엔진 오류: ${e.message || '불러오지 못했어요'}`));
@@ -103,21 +104,30 @@ function stopPaddle(why) {
   for (const j of paddleJobs.values()) j.reject(why);
   paddleJobs.clear();
 }
+const PADDLE_IDLE_MS = 120000; // no progress for this long (a stalled download, a dead worker): give up
 async function runPaddle(image, onProgress, signal) {
   if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
   const bitmap = await createImageBitmap(image);
+  if (signal?.aborted) { bitmap.close(); throw new DOMException('cancelled', 'AbortError'); } // pressed meanwhile
   const id = ++paddleSeq;
   const onAbort = () => stopPaddle(new DOMException('cancelled', 'AbortError')); // the next page starts a new worker
   signal?.addEventListener('abort', onAbort, { once: true });
+  let timer = null;
+  const watch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stopPaddle(new Error('글자 인식 엔진이 응답하지 않아 멈췄어요.')), PADDLE_IDLE_MS);
+  };
   try {
+    watch();
     const r = await new Promise((resolve, reject) => {
-      paddleJobs.set(id, { resolve, reject, onProgress });
+      paddleJobs.set(id, { resolve, reject, onProgress: p => { watch(); onProgress?.(p); } });
       paddleWorker().postMessage({ id, bitmap, opts: ocrOptions.paddle }, [bitmap]);
     });
     const lines = r.lines.map(l => ({ ...l, text: fixChars(l.text), words: l.words.map(w => ({ ...w, text: fixChars(w.text) })) }));
     // one reading: it is also the "raw" reading the 개인정보 tools search
     return { text: lines.map(l => l.text).join('\n'), words: lines.flatMap(l => l.words), lines, raw: { ko: lines, mix: [] }, engine: 'paddle' };
   } finally {
+    clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
 }

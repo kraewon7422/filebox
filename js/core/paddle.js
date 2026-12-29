@@ -6,9 +6,12 @@
 // straightened and read by a second network whose output is decoded CTC-style (best class per step, repeats and
 // blanks dropped).
 
-/** the text finder's input size: the longer side at most `limit`, both sides multiples of 32 (RapidOCR: 'max') */
-export function detSize(w, h, limit = 2048) {
-  const r = Math.max(w, h) > limit ? limit / Math.max(w, h) : 1;
+/**
+ * the text finder's input size, both sides multiples of 32: a small picture is enlarged until its shorter side is
+ * `min` (RapidOCR's default, so small text is found), a large one shrunk until its longer side is `limit` (pages)
+ */
+export function detSize(w, h, limit = 2048, min = 736) {
+  const r = Math.min(limit / Math.max(w, h), Math.max(1, min / Math.min(w, h)));
   return [Math.max(32, Math.round(Math.floor(w * r) / 32) * 32), Math.max(32, Math.round(Math.floor(h * r) / 32) * 32)];
 }
 
@@ -150,23 +153,44 @@ export function ctcDecode(probs, T, C, keys) {
  * Words of a read line, each with a box in the picture: the line's text split at spaces; a word spans from its
  * first to its last character's step (a step covers `stepW` pixels of the reader's input, which was the box
  * scaled by `scale`). Characters not shown by a step (spaces) are skipped.
+ * Two boxes per word: `box` is snug (from half a step before the first step to 1.5 steps after the last), so a
+ * searchable PDF's text layer keeps the gaps a PDF reader turns into spaces; `cover` is for painting over a value:
+ * a step marks a point inside its character (near its middle), not its edges, so each end is widened by 0.75 of the
+ * line's character advance (the median step distance between neighbouring characters; 36 of the 48 px height for
+ * a one-character line) and the whole first and last character is covered.
  */
 export function wordBoxes(line, { steps, stepW, scale, conf }) {
   const out = [];
   const chars = [...line.text];
+  const d = [];
+  for (let k = 1; k < chars.length; k++) if (chars[k] !== ' ' && chars[k - 1] !== ' ') d.push(steps[k] - steps[k - 1]);
+  d.sort((p, q) => p - q);
+  const adv = d.length ? Math.max(1, d[d.length >> 1]) * stepW : 36;
   let i = 0;
   while (i < chars.length) {
     if (chars[i] === ' ') { i++; continue; }
     let j = i;
     while (j < chars.length && chars[j] !== ' ') j++;
-    const u0 = Math.max(0, (steps[i] - 0.5) * stepW / scale), u1 = Math.min(line.w, (steps[j - 1] + 1.5) * stepW / scale);
     const c = Math.cos(line.angle), s = Math.sin(line.angle);
-    const mid = (u0 + u1) / 2 - line.w / 2;
-    const r = { cx: line.cx + mid * c, cy: line.cy + mid * s, w: Math.max(1, u1 - u0), h: line.h, angle: line.angle };
-    out.push({ text: chars.slice(i, j).join(''), conf: conf * 100, box: bounds(r) });
+    const along = (a0, a1) => {
+      const u0 = Math.max(0, a0 / scale), u1 = Math.min(line.w, a1 / scale), mid = (u0 + u1) / 2 - line.w / 2;
+      return bounds({ cx: line.cx + mid * c, cy: line.cy + mid * s, w: Math.max(1, u1 - u0), h: line.h, angle: line.angle });
+    };
+    out.push({ text: chars.slice(i, j).join(''), conf: conf * 100,
+      box: along((steps[i] - 0.5) * stepW, (steps[j - 1] + 1.5) * stepW),
+      cover: along((steps[i] + 0.5) * stepW - 0.75 * adv, (steps[j - 1] + 0.5) * stepW + 0.75 * adv) });
     i = j;
   }
   return out;
+}
+
+/**
+ * A box much taller than wide (1.5x, as RapidOCR) is a line written top to bottom (a page turned a quarter
+ * clockwise, a margin stamp): its reading direction becomes its long side, so it is cut out turned and read.
+ */
+export function upright(b) {
+  if (b.h < 1.5 * b.w) return b;
+  return { ...b, w: b.h, h: b.w, angle: b.angle + Math.PI / 2, coreW: b.coreH, coreH: b.coreW };
 }
 
 /**

@@ -1,14 +1,17 @@
 // v15: the plain-math parts of accurate text recognition (js/core/paddle.js): input size, box finding (rotated
 // rectangles), CTC decoding, word boxes, reading order (two columns), spacing measured in the picture.
-import { detSize, convexHull, minAreaRect, detBoxes, ctcDecode, wordBoxes, readingOrder, lineGaps, spaceRule, joinSpaced, otsu, recWidth } from '../js/core/paddle.js';
+import { detSize, convexHull, minAreaRect, detBoxes, ctcDecode, wordBoxes, readingOrder, lineGaps, spaceRule, joinSpaced, otsu, recWidth, upright } from '../js/core/paddle.js';
 
 const near = (a, b, d = 1) => Math.abs(a - b) <= d;
 
 export default function ({ test, eq, ok }) {
   test('v15 paddle: finder input size — longer side at most 2048, multiples of 32', () => {
     eq(detSize(2481, 3507), [1440, 2048]);
-    eq(detSize(500, 300), [512, 288]);
-    eq(detSize(10, 10), [32, 32]);
+    // small pictures are enlarged until the shorter side is 736 (small text is found), never past 2048
+    eq(detSize(500, 300), [1216, 736]);
+    eq(detSize(10, 10), [736, 736]);
+    eq(detSize(4000, 200), [2048, 96]);
+    eq(detSize(1000, 800), [992, 800]); // already big enough: only rounded to 32
   });
 
   test('v15 paddle: smallest rotated rectangle, angle within ±45°', () => {
@@ -55,6 +58,25 @@ export default function ({ test, eq, ok }) {
     ok(ws[0].box.x0 < ws[0].box.x1 && ws[0].box.x1 < ws[1].box.x0, JSON.stringify(ws.map(w => w.box)));
     ok(near(ws[0].box.y0, 40) && near(ws[1].box.y1, 60), 'height of the line');
     eq(ws[0].conf, 90);
+    // coverage: glyphs 32 px wide centred on their steps; the word's box spans its first to last glyph whole
+    const L2 = { text: '가나다 라', cx: 300, cy: 50, w: 600, h: 48, angle: 0 };
+    const w2 = wordBoxes(L2, { steps: [10, 14, 18, 18, 30], stepW: 8, scale: 1, conf: 0.9 });
+    const g = s => [(s + 0.5) * 8 - 16, (s + 0.5) * 8 + 16];
+    ok(w2[0].cover.x0 <= g(10)[0] && w2[0].cover.x1 >= g(18)[1], JSON.stringify(w2[0].cover));
+    ok(w2[1].cover.x0 <= g(30)[0] && w2[1].cover.x1 >= g(30)[1], `one-syllable word ${JSON.stringify(w2[1].cover)}`);
+    ok(w2[0].cover.x1 < w2[1].cover.x0, 'words stay apart');
+    ok(w2[0].box.x1 < w2[1].box.x0 - 40, 'snug boxes keep the space between words (text layer)');
+    // a one-character line: the default advance (36 of 48 px) still covers it
+    const w3 = wordBoxes({ text: '김', cx: 100, cy: 24, w: 200, h: 48, angle: 0 }, { steps: [12], stepW: 8, scale: 1, conf: 0.9 });
+    ok(w3[0].cover.x0 <= 100 - 16 && w3[0].cover.x1 >= 100 + 16, JSON.stringify(w3[0].cover));
+  });
+
+  test('v15 paddle: upright — a tall box is a line written top to bottom', () => {
+    const t = upright({ cx: 50, cy: 200, w: 30, h: 300, angle: 0.02, coreW: 20, coreH: 290 });
+    ok(Math.abs(t.angle - (0.02 + Math.PI / 2)) < 1e-9 && t.w === 300 && t.h === 30 && t.coreW === 290 && t.coreH === 20, JSON.stringify(t));
+    const flat = { cx: 50, cy: 200, w: 300, h: 30, angle: 0 };
+    eq(upright(flat), flat);
+    eq(upright({ cx: 0, cy: 0, w: 30, h: 40, angle: 0 }).w, 30); // a single square-ish character stays
   });
 
   test('v15 paddle: reading order — two columns one after the other, a heading first', () => {

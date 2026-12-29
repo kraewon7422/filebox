@@ -1139,6 +1139,7 @@ export default {
   "인식 엔진": "Engine",
   "정확하게 (처음 한 번 18 MB)": "Accurate (18 MB once)",
   "빠르게 (2 MB)": "Fast (2 MB)",
+  "글자 인식 엔진이 응답하지 않아 멈췄어요.": "The text recognition engine stopped responding and was stopped.",
   "정확한 글자 인식 엔진을 쓰지 못해 기본 엔진으로만 찾았어요: {0}": "The accurate text engine could not be used, so only the basic engine searched: {0}",
   "글자 인식 모델을 받지 못했어요 ({0}).": "Could not download the text recognition model ({0}).",
   "글자 목록을 받지 못했어요 ({0}).": "Could not download the character list ({0}).",

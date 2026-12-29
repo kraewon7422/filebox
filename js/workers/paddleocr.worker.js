@@ -2,7 +2,7 @@
 // paddleocr, Apache-2.0) on onnxruntime-web. A page (ImageBitmap) in → lines with words and boxes out, in reading
 // order. The math is in js/core/paddle.js; the steps follow RapidOCR (see there).
 import * as ort from '../../vendor/ort/ort.webgpu.min.mjs';
-import { detSize, detBoxes, recWidth, ctcDecode, wordBoxes, bounds, readingOrder, lineGaps, spaceRule, joinSpaced } from '../core/paddle.js';
+import { detSize, detBoxes, recWidth, ctcDecode, wordBoxes, bounds, readingOrder, lineGaps, spaceRule, joinSpaced, upright } from '../core/paddle.js';
 
 const BASE = new URL('../../vendor/', import.meta.url).href;
 ort.env.wasm.wasmPaths = BASE + 'ort/';
@@ -10,10 +10,12 @@ ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardw
 ort.env.logLevel = 'error';
 
 const BATCH = 8;
-const MIN_CONF = 0.3; // lines read with less mean confidence are dropped (RapidOCR's text_score)
+// lines read with less mean confidence are dropped. RapidOCR uses 0.5; lower here on purpose so faint lines (light
+// grey print, shadow) are kept: a searchable layer and redaction would rather have a doubtful line than lose one
+const MIN_CONF = 0.3;
 let models = null;
 
-async function download(url, onProgress, share) {
+async function download(url, onFraction) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`글자 인식 모델을 받지 못했어요 (${r.status}).`);
   const total = Number(r.headers.get('content-length')) || 0;
@@ -24,17 +26,19 @@ async function download(url, onProgress, share) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value); at += value.length;
-    if (total) onProgress(share(Math.min(1, at / total)));
+    if (total) onFraction(Math.min(1, at / total));
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
 function load(onProgress) {
   models ||= (async () => {
-    // download progress is shown as the first tenth of the first page
+    // download progress is shown as the first tenth of the first page: both files together (4.8 + 13.5 MB), so
+    // the number only goes up while they arrive side by side
+    const got = [0, 0], show = () => onProgress(0.1 * (0.26 * got[0] + 0.74 * got[1]));
     const [det, rec, keys] = await Promise.all([
-      download(BASE + 'paddleocr/det.onnx', onProgress, f => f * 0.025),
-      download(BASE + 'paddleocr/rec.onnx', onProgress, f => 0.025 + f * 0.075),
+      download(BASE + 'paddleocr/det.onnx', f => { got[0] = f; show(); }),
+      download(BASE + 'paddleocr/rec.onnx', f => { got[1] = f; show(); }),
       fetch(BASE + 'paddleocr/keys.txt').then(r => { if (!r.ok) throw new Error(`글자 목록을 받지 못했어요 (${r.status}).`); return r.text(); }),
     ]);
     const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -118,7 +122,7 @@ async function read(m, bitmap, boxes, opts) {
 async function recognize(bitmap, onProgress, opts) {
   const m = await load(onProgress);
   const t0 = performance.now();
-  const boxes = await find(m, bitmap);
+  const boxes = (await find(m, bitmap)).map(upright);
   onProgress(0.2);
   // read in batches of similar shape (less padding), as RapidOCR
   const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].w / boxes[a].h - boxes[b].w / boxes[b].h);
@@ -132,7 +136,6 @@ async function recognize(bitmap, onProgress, opts) {
   const kept = lines.filter(Boolean);
   const ordered = readingOrder(kept.map(l => l.rect)).map(i => kept[i]);
   for (const l of ordered) delete l.rect;
-  bitmap.close();
   return { lines: ordered, ms: performance.now() - t0 };
 }
 
@@ -142,5 +145,7 @@ self.onmessage = async ({ data: { id, bitmap, opts = {} } }) => {
     self.postMessage({ id, ok: true, ...r });
   } catch (e) {
     self.postMessage({ id, ok: false, error: e.message || String(e) });
+  } finally {
+    bitmap.close?.();
   }
 };
