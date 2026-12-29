@@ -27,7 +27,7 @@
     <div class="brand">
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 11 16 5l12 6v12l-12 6-12-6z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M4 11l12 6 12-6M16 17v12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>
       <h1 data-i18n>파일상자</h1>
-      <span class="ver">v13</span>
+      <span class="ver">v14</span>
     </div>
     <div class="top-actions">
       <div class="theme-pick">
@@ -106,6 +106,13 @@
     <div class="row-end"><button class="btn ghost" type="button" id="askCancel" data-i18n>취소</button><button class="btn primary" value="ok" type="submit" data-i18n>확인</button></div>
   </form>
 </dialog>
+<div id="busy" class="busy" hidden>
+  <span class="spin" aria-hidden="true"></span>
+  <div class="busy-text"><b id="busyTitle"></b><span id="busyMsg"></span></div>
+  <span id="busyTime" class="busy-time"></span>
+  <button id="busyStop" class="btn small" type="button" data-i18n>중지</button>
+  <div class="busy-bar" aria-hidden="true"><i></i></div>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="dragcover" hidden><p data-i18n>놓으면 작업대에 추가</p></div>
 

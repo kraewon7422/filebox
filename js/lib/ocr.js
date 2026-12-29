@@ -12,7 +12,13 @@
 // The workers are kept while the page is open (the language data is read once) and freed after 90 s unused.
 // Runs are taken one at a time (both workers serve each run).
 
+import { toGray, prepare } from '../core/ocrprep.js';
+
 const V = new URL('../../vendor/tesseract/', import.meta.url);
+/** v15 switches (bench and tests compare with and without) */
+export const ocrOptions = { prep: true, split: null, langPath: null }; // split: null = by the machine; langPath: other language data (bench)
+/** a second Korean+English reader for the lower half of a page: on machines with cores and memory to spare */
+const wantSplit = () => ocrOptions.split ?? ((globalThis.navigator?.hardwareConcurrency || 2) >= 6 && (globalThis.navigator?.deviceMemory ?? 8) >= 4);
 let workersP = null;
 let progressFn = null;
 let idleTimer = null;
@@ -34,7 +40,7 @@ async function getWorkers() {
       const w = T.createWorker(langs, 1 /* LSTM only */, {
         workerPath: new URL('worker.min.js', V).href,
         corePath: new URL('core/', V).href,
-        langPath: new URL('lang/', V).href,
+        langPath: ocrOptions.langPath || new URL('lang/', V).href,
         gzip: true,
         workerBlobURL: false,
         cacheMethod: 'none', // the file is local already; skip IndexedDB copies
@@ -44,13 +50,14 @@ async function getWorkers() {
       // a worker that loads after its partner failed (or after the timeout) is shut down, not leaked
       return Promise.race([w, failed]).finally(() => clearTimeout(timer)).catch(e => { w.then(x => x.terminate(), () => {}); throw e; });
     };
-    const rs = await Promise.allSettled([make(['kor'], false), make(['kor', 'eng'], true)]);
+    const split = wantSplit();
+    const rs = await Promise.allSettled([make(['kor'], true), make(['kor', 'eng'], false), ...(split ? [make(['kor', 'eng'], false)] : [])]);
     const bad = rs.find(r => r.status === 'rejected');
     if (bad) {
       for (const r of rs) if (r.status === 'fulfilled') r.value.terminate().catch(() => {});
       throw bad.reason;
     }
-    return { ko: rs[0].value, mix: rs[1].value };
+    return { ko: rs[0].value, mix: rs[1].value, mix2: rs[2]?.value || null };
   })().catch(e => { workersP = null; loadFailures++; throw new Error(`글자 인식 엔진을 불러오지 못했어요: ${e?.message || e}`); });
   return workersP;
 }
@@ -62,7 +69,7 @@ export function stopOcr() {
     const p = workersP;
     workersP = null;
     const w = await p?.catch(() => null);
-    await Promise.all([w?.ko?.terminate(), w?.mix?.terminate()]);
+    await Promise.all([w?.ko?.terminate(), w?.mix?.terminate(), w?.mix2?.terminate()]);
   });
 }
 
@@ -175,15 +182,75 @@ export function fuseLines(ko, mix) {
   return out;
 }
 
+/** the page cleaned for reading, on a new canvas (enlarged or reduced by `scale`) */
+function prepared(image) {
+  const w = image.width, h = image.height;
+  const g0 = toGray(image.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, w, h);
+  const p = prepare(g0, w, h);
+  const make = (cw, ch) => (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(cw, ch) : Object.assign(document.createElement('canvas'), { width: cw, height: ch }));
+  const flat = make(w, h);
+  const img = new ImageData(w, h);
+  for (let i = 0, j = 0; i < p.gray.length; i++, j += 4) { const v = p.gray[i]; img.data[j] = img.data[j + 1] = img.data[j + 2] = v; img.data[j + 3] = 255; }
+  flat.getContext('2d').putImageData(img, 0, 0);
+  if (Math.abs(p.scale - 1) < 0.05) return { canvas: flat, scale: 1, info: p };
+  const cw = Math.round(w * p.scale), ch = Math.round(h * p.scale);
+  const out = make(cw, ch);
+  const g = out.getContext('2d');
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(flat, 0, 0, cw, ch);
+  flat.width = flat.height = 0;
+  return { canvas: out, scale: cw / w, info: p };
+}
+const box = (b, s) => ({ x0: b.x0 / s, y0: b.y0 / s, x1: b.x1 / s, y1: b.y1 / s });
+/** boxes back to the caller's picture */
+const unscale = (lines, s) => s === 1 ? lines : lines.map(l => ({ ...l, box: box(l.box, s), words: l.words.map(w => ({ ...w, box: box(w.box, s) })) }));
+
+const toPng = c => (c.convertToBlob ? c.convertToBlob({ type: 'image/png' }) : new Promise(r => c.toBlob(r, 'image/png')));
+async function cropBlob(c, y0, y1) {
+  const out = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(c.width, y1 - y0) : Object.assign(document.createElement('canvas'), { width: c.width, height: y1 - y0 });
+  out.getContext('2d').drawImage(c, 0, y0, c.width, y1 - y0, 0, 0, c.width, y1 - y0);
+  const b = await toPng(out);
+  out.width = out.height = 0;
+  return b;
+}
+const shiftBox = (b, dy) => b && ({ ...b, y0: b.y0 + dy, y1: b.y1 + dy });
+/** tesseract blocks of the lower half, moved down to their place on the page */
+const shiftBlocks = (blocks, dy) => blocks.map(bl => ({ ...bl, bbox: shiftBox(bl.bbox, dy), paragraphs: (bl.paragraphs || []).map(p => ({ ...p, bbox: shiftBox(p.bbox, dy),
+  lines: (p.lines || []).map(l => ({ ...l, bbox: shiftBox(l.bbox, dy), words: (l.words || []).map(w => ({ ...w, bbox: shiftBox(w.bbox, dy) })) })) })) }));
+/**
+ * A row with no ink near the middle of a page (in the cleaned picture's scale), or 0: the middle of the longest
+ * blank run between 35% and 65% of the height. Pages under ~1000 px are not worth cutting.
+ */
+export function blankRow(gray, w, h, scale = 1) {
+  if (h * scale < 1000) return 0;
+  const lo = Math.floor(h * 0.35), hi = Math.ceil(h * 0.65);
+  let best = 0, bestLen = 0, start = -1;
+  for (let y = lo; y <= hi; y++) {
+    let ink = 0;
+    if (y < hi) { const row = y * w; for (let x = 0; x < w; x += 2) if (gray[row + x] < 160) { ink++; if (ink > 1) break; } }
+    if (y < hi && ink <= 1) { if (start < 0) start = y; }
+    else if (start >= 0) { const len = y - start; if (len > bestLen) { bestLen = len; best = start + (len >> 1); } start = -1; }
+  }
+  return bestLen >= 3 ? Math.round(best * scale) : 0;
+}
+
 async function run(image, onProgress, signal) {
   if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
-  const { ko, mix } = await getWorkers();
+  const { ko, mix, mix2 } = await getWorkers();
   if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
   progressFn = onProgress || null;
   try {
-    // both workers read the same picture: encode a canvas once instead of once per worker
-    const src = typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement
-      ? await new Promise(r => image.toBlob(r, 'image/png')) : image;
+    // v15: shadows flattened, dark pages turned over, small text enlarged (see core/ocrprep.js); both workers read
+    // the same picture: encode it once instead of once per worker
+    const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) || (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas);
+    const prep = isCanvas && ocrOptions.prep ? prepared(image) : { canvas: image, scale: 1 };
+    const pc = prep.canvas;
+    const src = isCanvas ? await toPng(pc) : image;
+    // v15: the Korean+English reading (the slower one) of a tall page in two halves on two workers, cut at a blank
+    // row near the middle. Lines keep the Korean reading's order (fuseLines), so the cut does not change the text.
+    const cut = isCanvas && mix2 && prep.info ? blankRow(prep.info.gray, image.width, image.height, prep.scale) : 0;
+    const pcKeep = pc;
+    if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
     // a cancel or a dead worker must not hold the queue: race the run, and on either drop the engines
     let timer, onAbort;
     const gaveUp = new Promise((_, rej) => {
@@ -194,15 +261,23 @@ async function run(image, onProgress, signal) {
     });
     let a, b;
     try {
-      [a, b] = await Promise.race([Promise.all([ko.recognize(src, {}, { blocks: true }), mix.recognize(src, {}, { blocks: true })]), gaveUp]);
+      if (cut) {
+        const [top, bottom] = await Promise.all([cropBlob(pcKeep, 0, cut), cropBlob(pcKeep, cut, pcKeep.height)]);
+        const [ra, rb1, rb2] = await Promise.race([Promise.all([ko.recognize(src, {}, { blocks: true }), mix.recognize(top, {}, { blocks: true }), mix2.recognize(bottom, {}, { blocks: true })]), gaveUp]);
+        a = ra;
+        b = { data: { blocks: [...(rb1.data.blocks || []), ...shiftBlocks(rb2.data.blocks || [], cut)] } };
+      } else {
+        [a, b] = await Promise.race([Promise.all([ko.recognize(src, {}, { blocks: true }), mix.recognize(src, {}, { blocks: true })]), gaveUp]);
+      }
     } catch (e) {
-      if (workersP) { const p = workersP; workersP = null; p.then(w => { w.ko.terminate().catch(() => {}); w.mix.terminate().catch(() => {}); }, () => {}); }
+      if (workersP) { const p = workersP; workersP = null; p.then(w => { for (const x of [w.ko, w.mix, w.mix2]) x?.terminate().catch(() => {}); }, () => {}); }
       throw e instanceof Error || e instanceof DOMException ? e : new Error(String(e)); // tesseract rejects with a plain string
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
+      if (pcKeep !== image) pcKeep.width = pcKeep.height = 0;
     }
-    const raw = { ko: linesOf(a.data), mix: linesOf(b.data) };
+    const raw = { ko: unscale(linesOf(a.data), prep.scale), mix: unscale(linesOf(b.data), prep.scale) };
     const lines = fuseLines(raw.ko, raw.mix);
     return { text: lines.map(l => l.text).join('\n'), words: lines.flatMap(l => l.words), lines, raw };
   } finally {

@@ -67,7 +67,7 @@ export function cleanRecipe(r) {
     // (v9.5: hwp-to-pdf with a paper size but no "layout" = the text re-flow it always was)
     const base = stepDefaults(op);
     for (const p of op.params) if (p.when && Object.hasOwn(given, p.key) && String(params[p.key]) !== String(base[p.key]))
-      for (const [k, v] of Object.entries(p.when)) if (!Object.hasOwn(given, k)) params[k] = v;
+      for (const [k, v] of Object.entries(p.when)) if (!Object.hasOwn(given, k)) params[k] = [].concat(v)[0];
     return { op: op.id, params };
   });
   return { name, steps };
@@ -243,7 +243,7 @@ export function openRecipes(env) {
 
     function stepFields(s, si) {
       const op = opById(s.op);
-      const shown = p => !p.when || Object.entries(p.when).every(([k, v]) => String(s.params[k]) === String(v));
+      const shown = p => !p.when || Object.entries(p.when).every(([k, v]) => [].concat(v).some(w => String(s.params[k]) === String(w)));
       const drives = key => op.params.some(q => q.when && Object.hasOwn(q.when, key));
       return op.params.filter(p => p.type !== 'password' && shown(p)).map(p => {
         const id = `rs${si}-${p.key}`;

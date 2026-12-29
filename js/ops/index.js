@@ -7,5 +7,6 @@ import './pdf.js';
 import './images.js';
 import './privacy.js';
 import './media.js';
+import './video.js';
 import './tidy.js';
 import './transfer.js';

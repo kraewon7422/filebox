@@ -9,6 +9,8 @@ import { t, tr, applyStatic, setLang, getLang } from './i18n.js';
 import { writeZip } from './core/zip.js';
 import { openRecipes, runRecipe } from './recipes.js';
 import { initThemeMenu, setTheme, getTheme } from './theme.js';
+/** v14: the running job, for the busy sign (see busyStart) */
+const busy = { title: null, opId: null, frac: null, msg: '', t0: 0, timer: 0, shownPct: -1 };
 
 const $ = s => document.querySelector(s);
 const state = { items: [], sel: new Set(), nextId: 1, running: null, activeOp: null };
@@ -185,8 +187,9 @@ function renderTools() {
         return h('li', h('button.tool', {
           type: 'button', class: sug ? 'tool suggest' : 'tool', dataset: { op: o.id },
           'aria-disabled': preview && !o.standalone ? 'true' : null, 'aria-current': state.activeOp === o ? 'true' : null,
+          'aria-busy': busy.title && busy.opId === o.id ? 'true' : null,
           onclick: () => preview && !o.standalone ? toast(t('먼저 작업대에서 파일을 고르세요.')) : openOp(o),
-        }, icon(o.icon || 'box', 'ti'), h('b', t(o.title)), h('span', t(o.desc)), h('i', { 'aria-hidden': 'true' }, '›')));
+        }, icon(o.icon || 'box', 'ti'), h('b', t(o.title), busy.title && busy.opId === o.id ? h('em.running', t('도는 중')) : null), h('span', t(o.desc)), h('i', { 'aria-hidden': 'true' }, '›')));
       })));
   }).filter(Boolean));
 }
@@ -215,7 +218,7 @@ function openOp(op, { keep = null, scroll = true } = {}) {
     const now = readForm(op);
     for (const x of op.params) if (x.when) {
       const el = document.getElementById(`f-${x.key}`)?.closest('label');
-      if (el) el.hidden = !Object.entries(x.when).every(([k, v]) => String(now[k]) === String(v));
+      if (el) el.hidden = !Object.entries(x.when).every(([k, v]) => [].concat(v).some(w => String(now[k]) === String(w)));
     }
   };
   if (op.params.some(x => x.when)) { form.onchange = syncWhen; syncWhen(); } else form.onchange = null;
@@ -252,6 +255,8 @@ function readForm(op) {
   return p;
 }
 
+const ctx_items = () => selected();
+
 function makeCtx(op, ctrl) {
   const bar = $('#progress');
   const fill = bar.querySelector('.bar');
@@ -262,6 +267,7 @@ function makeCtx(op, ctrl) {
       if (f == null || !Number.isFinite(f)) fill.classList.add('indet');
       else { fill.classList.remove('indet'); fill.querySelector('i').style.width = `${Math.max(0, Math.min(1, f)) * 100}%`; }
       if (msg) $('#progMsg').textContent = tr(msg);
+      busyStep(f, msg);
     },
     log,
     ask,
@@ -269,6 +275,9 @@ function makeCtx(op, ctrl) {
     add: (outs, fromName) => addFiles(outs, { from: fromName || t(op.title) }),
     items: () => state.items,
     remove: ids => removeItems(new Set(ids)),
+    /** a view hands its choices to the tool itself: the normal run (progress, stop, results, busy sign) */
+    runOp: (params, its) => runOp(op, its || ctx_items(), params),
+    running: () => !!state.running,
     /** a view's slow part is over: hide the bar under the sheet */
     idle: () => { if (!state.running) bar.hidden = true; },
   };
@@ -278,6 +287,7 @@ async function runOp(op, items, params, { quiet = false } = {}) {
   if (state.running) { toast('다른 작업이 아직 돌고 있어요.', 'err'); return null; }
   const ctrl = new AbortController();
   state.running = ctrl;
+  busyStart(t(op.title), op.id, ctrl);
   const ctx = makeCtx(op, ctrl);
   ctx.progress(null, `${op.title} 준비 중…`);
   $('#cancelBtn').onclick = () => ctrl.abort();
@@ -297,6 +307,7 @@ async function runOp(op, items, params, { quiet = false } = {}) {
   } finally {
     state.running = null;
     $('#progress').hidden = true;
+    busyEnd(ctrl.signal.aborted);
   }
 }
 
@@ -309,6 +320,7 @@ async function runRecipeOn(recipe, items, { quiet = false } = {}) {
   $('#cancelBtn').onclick = () => ctrl.abort();
   const t0 = performance.now();
   const title = t('레시피 "{0}"', { 0: recipe.name });
+  busyStart(title, null, ctrl);
   try {
     const outs = await runRecipe(recipe, items, { makeCtx: op => makeCtx(op, ctrl), log }, ctrl.signal);
     const added = outs.length ? await addFiles(outs, { from: title }) : [];
@@ -323,8 +335,68 @@ async function runRecipeOn(recipe, items, { quiet = false } = {}) {
   } finally {
     state.running = null;
     $('#progress').hidden = true;
+    busyEnd(ctrl.signal.aborted);
   }
 }
+
+/* ───────────── busy sign (v14): what is running, how far, for how long; in the tab title too ───────────── */
+const appTitle = () => t('파일상자');
+function busyStart(title, opId, ctrl) {
+  Object.assign(busy, { title, opId, frac: null, msg: '', t0: performance.now(), etaT0: 0, shownPct: -1 });
+  clearInterval(busy.timer);
+  busy.timer = setInterval(renderBusy, 1000);
+  $('#busyStop').onclick = () => ctrl.abort();
+  document.body.classList.add('is-busy');
+  $('#busy').hidden = false;
+  renderBusy();
+  renderTools();
+}
+function busyStep(f, msg) {
+  if (!busy.title) return;
+  const nf = f == null || !Number.isFinite(f) ? null : Math.max(0, Math.min(1, f));
+  // a new file or step starts again from 0: time the remaining part from here, or the guess runs away
+  if (nf != null && busy.frac != null && nf < busy.frac - 0.05) busy.etaT0 = performance.now();
+  busy.frac = nf;
+  if (msg) busy.msg = tr(msg);
+  renderBusy(false);
+}
+/** "1:05" */
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function renderBusy(tick = true) {
+  if (!busy.title) return;
+  const el = (performance.now() - busy.t0) / 1000, f = busy.frac;
+  const pct = f == null ? null : Math.floor(f * 100);
+  $('#busyTitle').textContent = busy.title;
+  $('#busyMsg').textContent = busy.msg && busy.msg !== busy.title ? busy.msg : '';
+  // time left only once it can be guessed (some progress, a few seconds in)
+  const since = (performance.now() - (busy.etaT0 || busy.t0)) / 1000;
+  const left = f != null && f > 0.04 && since > 3 ? since * (1 - f) / f : null;
+  $('#busyTime').textContent = [pct == null ? null : `${pct}%`, mmss(el), left == null ? null : t('약 {0} 남음', { 0: mmss(left + 0.5) })].filter(Boolean).join(' · ');
+  const bar = $('#busy .busy-bar');
+  bar.classList.toggle('indet', f == null);
+  bar.querySelector('i').style.width = f == null ? '' : `${f * 100}%`;
+  // the tab title changes only when the number does (titles are cheap, but screen readers may read them)
+  const shown = pct == null ? -2 : pct;
+  if (shown !== busy.shownPct || tick) {
+    busy.shownPct = shown;
+    document.title = `⏳ ${pct == null ? '' : `${pct}% `}${busy.title} · ${appTitle()}`;
+  }
+}
+function busyEnd(stopped) {
+  clearInterval(busy.timer);
+  const title = busy.title;
+  busy.title = null;
+  $('#busy').hidden = true;
+  document.body.classList.remove('is-busy');
+  renderTools();
+  // finished while the person was in another tab: say so in the title until they come back
+  if (document.hidden && title) {
+    document.title = `${stopped ? '■' : '✓'} ${title} ${stopped ? t('멈춤') : t('완료')} · ${appTitle()}`;
+    document.addEventListener('visibilitychange', () => { if (!busy.title) document.title = appTitle(); }, { once: true });
+  } else document.title = appTitle();
+}
+// closing or reloading the tab in the middle of a job loses it: ask first
+addEventListener('beforeunload', e => { if (state.running) { e.preventDefault(); e.returnValue = ''; } });
 
 async function runView(op, items, opts) {
   const ctrl = new AbortController();
@@ -420,7 +492,7 @@ function wireInput() {
 }
 
 function about() {
-  const { body } = openSheet('도움말', t('파일상자 v9'));
+  const { body } = openSheet('도움말', t('파일상자 v{0}', { 0: 14 }));
   body.append(
     h('ol.steps',
       h('li', '파일이나 폴더를 작업대에 놓습니다.'),
@@ -430,7 +502,8 @@ function about() {
       h('dt', '처리 위치'), h('dd', '이 기기의 브라우저. 폰 ↔ PC 전송도 파일은 두 기기 사이로 바로 감.'),
       h('dt', '오프라인'), h('dd', '한 번 연 도구는 인터넷 없이 작동.'),
       h('dt', '큰 엔진'), h('dd', '영상 약 34MB, 글자 인식 약 24MB, HWP 약 30MB(+글꼴 8~20MB), 압축 약 2MB. 쓸 때 처음 한 번만 내려받음.'),
-      h('dt', '오픈소스'), h('dd', h('a', { href: 'THIRD_PARTY_NOTICES.md', target: '_blank', rel: 'noopener' }, '쓰는 라이브러리와 라이선스'))),
+      h('dt', '오픈소스'), h('dd', h('a', { href: 'THIRD_PARTY_NOTICES.md', target: '_blank', rel: 'noopener' }, '쓰는 라이브러리와 라이선스')),
+      h('dt', '만든 사람'), h('dd', 'GitHub ', h('a', { href: 'https://github.com/kraewon7422', target: '_blank', rel: 'noopener' }, '@kraewon7422'))),
   );
 }
 

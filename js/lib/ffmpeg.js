@@ -16,6 +16,7 @@ const aborted = () => new DOMException('cancelled', 'AbortError');
 const engines = { st: null, mt: null };
 let current = 'st';
 let progressFn = null;
+let progressDur = 0; // v14: expected output length (s) for progress from the log; 0 = the engine's own guess
 const made = { st: null, mt: null }; // the engine objects themselves (also while loading)
 let lastSign = 0; // last log line or progress report (watchdog)
 let logs = [];
@@ -39,8 +40,13 @@ async function engine(kind = 'st') {
       if (current !== kind) return;
       logs.push(message);
       if (logs.length > 3000) logs.splice(300, 1); // keep the head (stream information) and the tail (errors)
+      // v14: when the caller knows how long the result will be (joins, speed, cuts), count from "time=" lines
+      if (progressDur && progressFn) {
+        const m = /time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(message);
+        if (m) progressFn(Math.max(0, Math.min(1, (+m[1] * 3600 + +m[2] * 60 + +m[3]) / progressDur)));
+      }
     });
-    ff.on('progress', ({ progress }) => { lastSign = performance.now(); if (current === kind && progressFn && progress >= 0 && progress <= 1) progressFn(progress); });
+    ff.on('progress', ({ progress }) => { lastSign = performance.now(); if (current === kind && progressFn && !progressDur && progress >= 0 && progress <= 1) progressFn(progress); });
     const dir = kind === 'mt' ? 'core-mt/' : 'core/';
     await ff.load({ coreURL: new URL(`${dir}ffmpeg-core.js`, V).href, wasmURL: new URL(`${dir}ffmpeg-core.wasm`, V).href });
     return ff;
@@ -67,7 +73,8 @@ class ExitError extends Error {}
 /**
  * Open a session: write `inputs` ([{ name, data: Uint8Array }]; the bytes are handed over to the engine and
  * must not be used afterwards), then call fn({ exec, read }):
- *   exec(args, { allowFail, onProgress }) → { code, log }   (args after "ffmpeg")
+ *   exec(args, { allowFail, onProgress, duration }) → { code, log }   (args after "ffmpeg"; duration = the
+ *   result's length in s, for progress counted from the log)
  *   read(name) → Uint8Array | null
  * Jobs run one at a time. Returns what fn returns.
  */
@@ -106,10 +113,11 @@ async function runSession(inputs, fn, signal, kind = 'st') {
     if (kind === 'mt' && testHooks.hangMt) await step(new Promise(() => {})); // test: goes silent
     if (signal?.aborted) throw aborted(); // cancelled while the engine was loading
     for (const f of inputs) { touched.add(f.name); await step(ff.writeFile(f.name, f.data)); }
-    const exec = async (args, { allowFail = false, onProgress = null } = {}) => {
+    const exec = async (args, { allowFail = false, onProgress = null, duration = 0 } = {}) => {
       for (const a of args) if (/^out\.[a-z0-9]+$/.test(a)) touched.add(a);
       logs = [];
       progressFn = onProgress;
+      progressDur = duration > 0 ? duration : 0;
       lastSign = performance.now();
       try {
         const code = await Promise.race([ff.exec(['-hide_banner', '-nostdin', ...args]), stallP]).catch(e => { if (stalled) return -1; throw e; });
@@ -118,7 +126,7 @@ async function runSession(inputs, fn, signal, kind = 'st') {
         const log = logs.join('\n');
         if (code !== 0 && !allowFail) throw new ExitError(t('변환하지 못했어요: {0}', { 0: lastError(log) }));
         return { code, log };
-      } finally { progressFn = null; }
+      } finally { progressFn = null; progressDur = 0; }
     };
     const read = async name => {
       touched.add(name);

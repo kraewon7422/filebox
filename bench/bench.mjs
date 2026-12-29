@@ -1,7 +1,7 @@
 // filebox benchmark: the same files through filebox (headless Chrome) and through native tools.
 //
 //   python bench/make_corpus.py                 (once: bench/corpus/)
-//   node bench/bench.mjs [label] [section...]   label = before | after | ...; sections: archive pdf video images bgremove ocr hwp
+//   node bench/bench.mjs [label] [section...]   label = before | after | ...; sections: archive pdf video edit images bgremove ocr hwp
 //   node bench/bench.mjs report                 → bench/REPORT.md from bench/results/*.json
 //
 // Every filebox number is measured inside the page (performance.now around window.filebox.runOp), after the
@@ -157,6 +157,49 @@ const SECTIONS = {
     return r;
   },
 
+  // v14: editing. Most tools skip new compression; the ones that must compress are timed against native ffmpeg
+  // with the same encoder settings, and the size target against native 2-pass.
+  async edit(browser) {
+    const page = await app(browser);
+    const src = join(C, 'video-1080p.mp4');
+    const [id] = await add(page, [src]);
+    await page.evaluate(async id => { const F = await import('/js/lib/ffmpeg.js'); const it = window.filebox.state.items.find(i => i.id === id); await F.probe('in.mp4', new Uint8Array(await it.blob.arrayBuffer())); }, id);
+    const r = {};
+    // a 10 s cut from 7.3 s
+    let a = await run(page, 'media-trim', [id], { start: '7.3', end: '17.3', mode: 'copy' });
+    const cut = await save(page, a.outs[0].id, join(OUTD, 'fb-cut.mp4'));
+    const firstDiff = (test, at) => +(/All:([\d.]+)/.exec(ff(['-i', test, '-ss', String(at), '-i', src, '-lavfi', '[0:v]trim=end_frame=1,setpts=PTS-STARTPTS[a];[1:v]trim=end_frame=1,setpts=PTS-STARTPTS[b];[a][b]ssim', '-f', 'null', '-']).log)?.[1] ?? NaN);
+    r.cutExact = { filebox: a.ms / 1000, fileboxFirstFrameSsim: firstDiff(cut, 7.3),
+      nativeCopy: ff(['-ss', '7.3', '-i', src, '-t', '10', '-c', 'copy', join(OUTD, 'native-cut-copy.mp4')]).seconds, nativeCopyFirstFrameSsim: firstDiff(join(OUTD, 'native-cut-copy.mp4'), 7.3),
+      nativeReencode: ff(['-ss', '7.3', '-i', src, '-t', '10', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy', join(OUTD, 'native-cut-enc.mp4')]).seconds };
+    // join the source with itself
+    const [id2] = await add(page, [src]);
+    a = await run(page, 'video-join', [id, id2], { mode: 'auto' });
+    writeFileSync(join(OUTD, 'list.txt'), `file '${src.replace(/\\/g, '/')}'\nfile '${src.replace(/\\/g, '/')}'\n`);
+    r.join = { filebox: a.ms / 1000, fileboxMB: MB(a.outs[0].size), native: ff(['-f', 'concat', '-safe', '0', '-i', join(OUTD, 'list.txt'), '-c', 'copy', join(OUTD, 'native-join.mp4')]).seconds, nativeMB: MB(sz(join(OUTD, 'native-join.mp4'))) };
+    a = await run(page, 'video-rotate', [id], { action: 'cw' });
+    r.rotate = { filebox: a.ms / 1000, native: ff(['-display_rotation:v:0', '-90', '-i', src, '-c', 'copy', join(OUTD, 'native-rot.mp4')]).seconds, nativeReencode: ff(['-i', src, '-vf', 'transpose=1', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy', join(OUTD, 'native-rot-enc.mp4')]).seconds };
+    a = await run(page, 'video-sound', [id], { action: 'mute' });
+    r.mute = { filebox: a.ms / 1000, native: ff(['-i', src, '-c', 'copy', '-an', join(OUTD, 'native-mute.mp4')]).seconds };
+    // pixels change: same encoder settings both sides
+    a = await run(page, 'video-crop', [id], { shape: '9:16', pos: 'center' });
+    r.crop916 = { filebox: a.ms / 1000, native: ff(['-i', src, '-vf', 'crop=606:1080:657:0', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy', join(OUTD, 'native-crop.mp4')]).seconds };
+    a = await run(page, 'video-speed', [id], { speed: '2', sound: true });
+    r.speed2x = { filebox: a.ms / 1000, native: ff(['-i', src, '-vf', 'setpts=PTS/2', '-af', 'atempo=2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', join(OUTD, 'native-speed.mp4')]).seconds };
+    // 8 MB: one pass at an average rate (ours) vs native 2-pass at the same rate
+    a = await run(page, 'video-target', [id], { size: '8' });
+    const tgt = await save(page, a.outs[0].id, join(OUTD, 'fb-8mb.mp4'));
+    const plan = await page.evaluate(async () => (await import('/js/core/video.js')).targetPlan({ bytes: 8e6, duration: 30, width: 1920, height: 1080, fps: 30, sound: true }));
+    const vk = plan.videoKbps, vf = plan.height ? ['-vf', `scale=-2:${plan.height}`] : [];
+    const p1 = ff(['-i', src, ...vf, '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${vk}k`, '-pass', '1', '-passlogfile', join(OUTD, 'x2p'), '-an', '-f', 'null', '-']);
+    const p2 = ff(['-i', src, ...vf, '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${vk}k`, '-pass', '2', '-passlogfile', join(OUTD, 'x2p'), '-c:a', 'aac', '-b:a', `${plan.audioKbps}k`, join(OUTD, 'native-8mb.mp4')]);
+    const h = plan.height || 1080;
+    r.target8MB = { filebox: a.ms / 1000, fileboxMB: +(sz(tgt) / 1e6).toFixed(3), fileboxSsim: videoSsim(src, tgt, h),
+      native2pass: p1.seconds + p2.seconds, nativeMB: +(sz(join(OUTD, 'native-8mb.mp4')) / 1e6).toFixed(3), nativeSsim: videoSsim(src, join(OUTD, 'native-8mb.mp4'), h), height: h };
+    await page.close();
+    return r;
+  },
+
   async images(browser) {
     const page = await app(browser);
     const files = readdirSync(join(C, 'photos')).filter(f => f.endsWith('.jpg')).map(f => join(C, 'photos', f));
@@ -228,6 +271,29 @@ const SECTIONS = {
 
   // Hancom Office is the reference. Public samples are named; private documents (C:\dev\reports, local only)
   // are reported as totals only: their names and text never leave this machine.
+  // v15: the harder set (bench/make_ocr2.py). Also an order-free score (characters as a bag), so a different
+  // reading order of columns or table cells is not counted as misreading; texts saved for comparing engines.
+  async ocr2(browser) {
+    const page = await app(browser);
+    const dir = join(C, 'ocr2');
+    const truth = JSON.parse(readFileSync(join(dir, 'truth.json'), 'utf8'));
+    const names = Object.keys(truth);
+    const ids = await add(page, names.map(n => join(dir, n)));
+    await run(page, 'ocr', [ids[0]], { output: 'txt', pages: '' });
+    const pages = {}, texts = {};
+    let total = 0;
+    for (const [i, n] of names.entries()) {
+      const a = await run(page, 'ocr', [ids[i]], { output: 'txt', pages: '' });
+      total += a.ms;
+      const text = await page.evaluate(id => window.filebox.state.items.find(i => i.id === id).blob.text(), a.outs[0].id);
+      texts[n] = text;
+      pages[n] = { cer: +cer(truth[n], text).toFixed(4), bag: +bagErr(truth[n], text).toFixed(4), s: +(a.ms / 1000).toFixed(2) };
+    }
+    writeFileSync(join(OUTD, `ocr2-texts-${process.argv[2] || 'run'}.json`), JSON.stringify(texts, null, 1));
+    await page.close();
+    return { secondsPerPage: +(total / names.length / 1000).toFixed(2), ...summarize(pages), pages };
+  },
+
   async hwp(browser) {
     const pub = ['plain.hwp', 'plain.hwpx', 'dist.hwp'].map(f => join(root, 'samples', 'public', 'hwp', f));
     const priv = process.env.FB_PRIVATE_HWP ? listHwp(process.env.FB_PRIVATE_HWP).slice(0, 25) : [];
@@ -268,6 +334,28 @@ function listHwp(dir) {
 const avg = xs => xs.length ? +(xs.reduce((s, x) => s + x, 0) / xs.length).toFixed(4) : null;
 
 /** character error rate: edit distance / truth length, whitespace ignored */
+/** errors when order is ignored: characters missing plus characters extra, over the truth's length (max of the two) */
+export function bagErr(truth, got) {
+  const count = s => { const m = new Map(); for (const c of s.replace(/\s/g, '')) m.set(c, (m.get(c) || 0) + 1); return m; };
+  const a = count(truth), b = count(got);
+  let miss = 0, extra = 0, n = 0;
+  for (const [c, k] of a) { n += k; miss += Math.max(0, k - (b.get(c) || 0)); }
+  for (const [c, k] of b) extra += Math.max(0, k - (a.get(c) || 0));
+  return n ? Math.max(miss, extra) / n : 0;
+}
+/** per kind (name without the page prefix) and overall means of { cer, bag } */
+export function summarize(pages) {
+  const kinds = {};
+  for (const [n, p] of Object.entries(pages)) {
+    const k = n.replace(/^p\d+-|\.\w+$/g, '');
+    (kinds[k] ||= { cer: [], bag: [] }); kinds[k].cer.push(p.cer); kinds[k].bag.push(p.bag);
+  }
+  const mean = xs => +(xs.reduce((s, x) => s + x, 0) / xs.length).toFixed(4);
+  for (const k in kinds) kinds[k] = { cer: mean(kinds[k].cer), bag: mean(kinds[k].bag) };
+  const all = Object.values(kinds);
+  return { cerAll: mean(all.map(k => k.cer)), bagAll: mean(all.map(k => k.bag)), kinds };
+}
+
 export function cer(truth, got) {
   const a = [...truth.replace(/\s/g, '')], b = [...got.replace(/\s/g, '')];
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
