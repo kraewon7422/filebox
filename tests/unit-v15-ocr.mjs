@@ -1,69 +1,69 @@
-// v15: OCR page clean-up (js/core/ocrprep.js) on drawn test pages: shadow flattened, dark page turned over, pale
-// ink stretched, line height measured, enlargement chosen.
-import { isDark, invert, flatten, stretch, lineHeight, scaleFor, prepare, toGray } from '../js/core/ocrprep.js';
+// v15: OCR clean-up (table rules erased, solid bars kept), the blank row a page is cut at for two readers, and the
+// word-by-word choice between the Korean and the Korean+English readings.
+import { toGray, removeRules, blankRow } from '../js/core/ocrprep.js';
+import { pickWord, refineWords, fixChars } from '../js/lib/ocr.js';
 
-/** a page w×h: paper `paper(x,y)`, lines of "text" (bars with gaps, like letters) `lh` px tall every `pitch` px */
-function page(w, h, { lh = 20, pitch = 50, ink = 30, paper = () => 240, top = 40 } = {}) {
-  const g = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = paper(x, y);
-  for (let y0 = top; y0 + lh < h - 20; y0 += pitch) {
-    for (let x = 30; x < w - 30; x++) {
-      if ((x % 23) > 15) continue; // gaps between letters
-      for (let y = y0; y < y0 + lh; y++) if ((y - y0) % 7 < 4 || x % 23 < 3) g[y * w + x] = Math.min(g[y * w + x], ink * paper(x, y) / 240);
-    }
+/** a white page with "letters" (short bars) on rows `rows` */
+function page(w, h, rows = []) {
+  const g = new Uint8Array(w * h).fill(250);
+  for (const y0 of rows) for (let x = 40; x < w - 40; x++) {
+    if (x % 23 > 15) continue;
+    for (let y = y0; y < y0 + 20; y++) if ((y - y0) % 7 < 4 || x % 23 < 3) g[y * w + x] = 20;
   }
   return g;
 }
 
 export default function ({ test, eq, ok }) {
-  test('v15 ocr prep: a shadow is flattened (paper white on both sides, ink still dark)', () => {
-    const w = 600, h = 400;
-    const shade = (x) => (x < 300 ? 235 : 95); // the right half in shadow
-    const g = page(w, h, { paper: shade });
-    const f = flatten(g, w, h);
-    const at = (x, y) => f[y * w + x];
-    ok(at(150, 20) > 245 && at(450, 20) > 245, `paper ${at(150, 20)} / ${at(450, 20)}`);
-    // ink in the shadow: before, 95·30/240 ≈ 12 vs paper 95; after, both sides dark against white
-    let inkL = 255, inkR = 255;
-    for (let y = 40; y < 60; y++) { inkL = Math.min(inkL, at(31, y)); inkR = Math.min(inkR, at(331, y)); }
-    ok(inkL < 60 && inkR < 60, `ink ${inkL} / ${inkR}`);
+  test('v15 ocr: thin table rules are erased, letters and a solid bar stay', () => {
+    const w = 800, h = 400;
+    const g = page(w, h, [100, 200]);
+    for (let x = 20; x < 780; x++) g[60 * w + x] = g[61 * w + x] = 0; // a horizontal rule, 2 px
+    for (let y = 50; y < 350; y++) g[y * w + 30] = 0; // a vertical rule
+    for (let y = 300; y < 340; y++) for (let x = 100; x < 700; x++) g[y * w + x] = 40; // a solid bar (a header)
+    const before = g.slice();
+    const n = removeRules(g, w, h);
+    ok(n > 1000, `rule pixels ${n}`);
+    eq(g[60 * w + 400], 255, 'horizontal rule gone');
+    eq(g[150 * w + 30], 255, 'vertical rule gone');
+    eq(g[320 * w + 400], 40, 'solid bar kept');
+    let same = 0, all = 0;
+    for (let y = 100; y < 220; y++) for (let x = 45; x < 760; x++) { all++; if (g[y * w + x] === before[y * w + x]) same++; }
+    ok(same / all > 0.995, `letters kept ${same}/${all}`);
+    eq(removeRules(page(w, h, [100]), w, h), 0, 'a page of text has no rules');
   });
 
-  test('v15 ocr prep: dark pages are found and turned over; light ones are left', () => {
-    const w = 300, h = 200;
-    const light = page(w, h);
-    ok(!isDark(light), 'light page');
-    const dark = invert(page(w, h));
-    ok(isDark(dark), 'dark page');
-    const p = prepare(dark, w, h);
-    ok(p.dark, 'reported');
-    ok(p.gray[10 * w + 10] > 240, 'paper white after');
+  test('v15 ocr: blank row near the middle to cut a tall page at', () => {
+    const w = 400, h = 1200;
+    const rows = []; for (let y = 60; y < 1140; y += 36) rows.push(y); // 20 px lines, 16 px gaps
+    const g = page(w, h, rows);
+    const y = blankRow(g, w, h);
+    ok(y >= 420 && y <= 780, `in the middle ${y}`);
+    for (let k = 0; k < 20; k++) ok(g[y * w + 40 + k * 15] === 250, 'no ink on the cut');
+    eq(blankRow(page(w, 600, [100]), w, 600), 0, 'short page: no cut');
   });
 
-  test('v15 ocr prep: pale ink is stretched to black, paper stays white', () => {
-    const g = new Uint8Array(1000).fill(255);
-    for (let i = 0; i < 300; i++) g[i] = 140 + (i % 20); // pale grey ink 140–159
-    stretch(g);
-    ok(g[0] < 15, `darkest ${g[0]}`);
-    eq(g[999], 255);
+  test('v15 ocr: word choice by script — English from the mixed reading, Hangul from the Korean one', () => {
+    const k = (text, conf) => ({ text, conf });
+    eq(pickWord(k('058', 70), k('USB', 60)).text, 'USB');
+    eq(pickWord(k('>\\00', 40), k('Python', 85)).text, 'Python');
+    eq(pickWord(k('안팎으로', 80), k('AFORE', 90)).text, '안팎으로');
+    eq(pickWord(k('안팎으로', 20), k('AFORE', 90)).text, 'AFORE', 'a very unsure Korean reading loses');
+    eq(pickWord(k('실험', 60), k('실험', 70)).conf, 70, 'same script: surer one');
   });
 
-  test('v15 ocr prep: line height measured; small text enlarged, normal left, huge reduced', () => {
-    const w = 800, h = 1000;
-    for (const lh of [14, 20, 40]) {
-      const m = lineHeight(page(w, h, { lh, pitch: lh * 2 + 6 }), w, h);
-      ok(Math.abs(m - lh) <= 2, `lh ${lh} → ${m}`);
-    }
-    ok(Math.abs(scaleFor(16, 1000, 1000) - 2.25) < 0.01, 'small → ×2.25');
-    eq(scaleFor(40, 1000, 1000), 1);
-    ok(scaleFor(200, 1000, 1000) < 0.5, 'huge → smaller');
-    eq(scaleFor(0, 1000, 1000), 1, 'no text found');
-    // the pixel budget wins over the wish to enlarge
-    ok(scaleFor(10, 4000, 4000) <= Math.sqrt(24e6 / 16e6) + 1e-9, 'budget');
+  test('v15 ocr: refineWords swaps single words in place, one to one', () => {
+    const box = (x0, x1) => ({ x0, y0: 0, x1, y1: 20 });
+    const line = { from: 'ko', text: '파일은 058 에', box: box(0, 300), conf: 80, words: [
+      { text: '파일은', conf: 85, box: box(0, 90) }, { text: '058', conf: 60, box: box(100, 160) }, { text: '에', conf: 90, box: box(170, 200) }] };
+    const raw = { ko: [line], mix: [{ from: 'mix', text: 'x', box: box(0, 300), conf: 70, words: [
+      { text: 'IhE', conf: 50, box: box(0, 90) }, { text: 'USB', conf: 75, box: box(102, 158) }, { text: '01', conf: 40, box: box(170, 200) }] }] };
+    const [out] = refineWords([line], raw);
+    eq(out.text, '파일은 USB 에');
+    eq(out.words[1].box, box(100, 160), 'keeps the kept line\'s box');
   });
 
-  test('v15 ocr prep: grey from RGBA', () => {
-    const g = toGray(new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 255]), 3, 1);
-    eq([...g], [255, 0, 76]);
+  test('v15 ocr: middle dot read as ㆍ is put back; grey from RGBA', () => {
+    eq(fixChars('국어ㆍ수학'), '국어·수학');
+    eq([...toGray(new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 255]), 3, 1)], [255, 0, 76]);
   });
 }

@@ -12,7 +12,7 @@
 // The workers are kept while the page is open (the language data is read once) and freed after 90 s unused.
 // Runs are taken one at a time (both workers serve each run).
 
-import { toGray, prepare } from '../core/ocrprep.js';
+import { toGray, removeRules, blankRow } from '../core/ocrprep.js';
 
 const V = new URL('../../vendor/tesseract/', import.meta.url);
 /** v15 switches (bench and tests compare with and without) */
@@ -182,28 +182,18 @@ export function fuseLines(ko, mix) {
   return out;
 }
 
-/** the page cleaned for reading, on a new canvas (enlarged or reduced by `scale`) */
+/** the page with table rules erased (see core/ocrprep.js): { canvas (the same one when nothing changed), gray } */
 function prepared(image) {
   const w = image.width, h = image.height;
-  const g0 = toGray(image.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, w, h);
-  const p = prepare(g0, w, h);
-  const make = (cw, ch) => (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(cw, ch) : Object.assign(document.createElement('canvas'), { width: cw, height: ch }));
-  const flat = make(w, h);
+  const gray = toGray(image.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, w, h);
+  const ruled = ocrOptions.prep ? removeRules(gray, w, h) : 0;
+  if (!ruled) return { canvas: image, gray };
+  const out = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
   const img = new ImageData(w, h);
-  for (let i = 0, j = 0; i < p.gray.length; i++, j += 4) { const v = p.gray[i]; img.data[j] = img.data[j + 1] = img.data[j + 2] = v; img.data[j + 3] = 255; }
-  flat.getContext('2d').putImageData(img, 0, 0);
-  if (Math.abs(p.scale - 1) < 0.05) return { canvas: flat, scale: 1, info: p };
-  const cw = Math.round(w * p.scale), ch = Math.round(h * p.scale);
-  const out = make(cw, ch);
-  const g = out.getContext('2d');
-  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-  g.drawImage(flat, 0, 0, cw, ch);
-  flat.width = flat.height = 0;
-  return { canvas: out, scale: cw / w, info: p };
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) { const v = gray[i]; img.data[j] = img.data[j + 1] = img.data[j + 2] = v; img.data[j + 3] = 255; }
+  out.getContext('2d').putImageData(img, 0, 0);
+  return { canvas: out, gray };
 }
-const box = (b, s) => ({ x0: b.x0 / s, y0: b.y0 / s, x1: b.x1 / s, y1: b.y1 / s });
-/** boxes back to the caller's picture */
-const unscale = (lines, s) => s === 1 ? lines : lines.map(l => ({ ...l, box: box(l.box, s), words: l.words.map(w => ({ ...w, box: box(w.box, s) })) }));
 
 const toPng = c => (c.convertToBlob ? c.convertToBlob({ type: 'image/png' }) : new Promise(r => c.toBlob(r, 'image/png')));
 async function cropBlob(c, y0, y1) {
@@ -217,22 +207,46 @@ const shiftBox = (b, dy) => b && ({ ...b, y0: b.y0 + dy, y1: b.y1 + dy });
 /** tesseract blocks of the lower half, moved down to their place on the page */
 const shiftBlocks = (blocks, dy) => blocks.map(bl => ({ ...bl, bbox: shiftBox(bl.bbox, dy), paragraphs: (bl.paragraphs || []).map(p => ({ ...p, bbox: shiftBox(p.bbox, dy),
   lines: (p.lines || []).map(l => ({ ...l, bbox: shiftBox(l.bbox, dy), words: (l.words || []).map(w => ({ ...w, bbox: shiftBox(w.bbox, dy) })) })) })) }));
-/**
- * A row with no ink near the middle of a page (in the cleaned picture's scale), or 0: the middle of the longest
- * blank run between 35% and 65% of the height. Pages under ~1000 px are not worth cutting.
- */
-export function blankRow(gray, w, h, scale = 1) {
-  if (h * scale < 1000) return 0;
-  const lo = Math.floor(h * 0.35), hi = Math.ceil(h * 0.65);
-  let best = 0, bestLen = 0, start = -1;
-  for (let y = lo; y <= hi; y++) {
-    let ink = 0;
-    if (y < hi) { const row = y * w; for (let x = 0; x < w; x += 2) if (gray[row + x] < 160) { ink++; if (ink > 1) break; } }
-    if (y < hi && ink <= 1) { if (start < 0) start = y; }
-    else if (start >= 0) { const len = y - start; if (len > bestLen) { bestLen = len; best = start + (len >> 1); } start = -1; }
-  }
-  return bestLen >= 3 ? Math.round(best * scale) : 0;
+/* ── v15: word-level choice between the two readings ──
+ * The line-level fusion keeps a whole line from one reading. A line mixing Hangul and English loses either way:
+ * the Korean model turns "USB" into "058", the Korean+English model turns "안팎으로" into "AFORE". So, inside each
+ * kept line, every word is matched with the other reading's word in the same place (one to one, boxes overlapping)
+ * and the reading that suits the word's script is taken: English from the mixed model, Hangul from the Korean one;
+ * otherwise the surer of the two. */
+const HANGUL = /[가-힣]/, LATIN2 = /[A-Za-z].*[A-Za-z]/;
+/** of two readings of one word, the one to keep */
+export function pickWord(ko, mix) {
+  const kH = HANGUL.test(ko.text), mH = HANGUL.test(mix.text);
+  if (kH && !mH) return ko.conf >= 50 || mix.conf < ko.conf + 15 ? ko : mix; // mixed model made Hangul into Latin
+  if (!kH && !mH && LATIN2.test(mix.text) && !LATIN2.test(ko.text)) return mix; // Korean model cannot spell English
+  if (!kH && mH) return mix.conf >= ko.conf - 5 ? mix : ko;
+  return mix.conf > ko.conf ? mix : ko;
 }
+const share = (a, b) => overlap(a, b) / Math.min(area(a), area(b));
+/** each kept line's words, chosen word by word against the other reading (see above) */
+export function refineWords(lines, raw) {
+  const pool = { ko: raw.ko.flatMap(l => l.words), mix: raw.mix.flatMap(l => l.words) };
+  return lines.map(l => {
+    const other = pool[l.from === 'mix' ? 'ko' : 'mix'];
+    if (!other?.length || !l.words?.length) return l;
+    let changed = false;
+    const words = l.words.map(w => {
+      const cands = other.filter(o => share(w.box, o.box) > 0.5);
+      if (cands.length !== 1) return w;
+      const o = cands[0];
+      // one to one: the other word must not also cover a neighbour of this one
+      if (l.words.filter(x => share(x.box, o.box) > 0.5).length !== 1) return w;
+      const [ko, mix] = l.from === 'mix' ? [o, w] : [w, o];
+      const best = pickWord(ko, mix);
+      if (best === w) return w;
+      changed = true;
+      return { ...best, box: w.box };
+    });
+    return changed ? { ...l, words, text: words.map(w => w.text).join(' ') } : l;
+  });
+}
+/** the middle dot read as the old Hangul letter ㆍ (identical shapes; ㆍ is not used in modern writing) */
+export const fixChars = s => s.replace(/\u318D/g, '·');
 
 async function run(image, onProgress, signal) {
   if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
@@ -240,15 +254,14 @@ async function run(image, onProgress, signal) {
   if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
   progressFn = onProgress || null;
   try {
-    // v15: shadows flattened, dark pages turned over, small text enlarged (see core/ocrprep.js); both workers read
-    // the same picture: encode it once instead of once per worker
+    // v15: table rules erased (see core/ocrprep.js); both workers read the same picture: encode it once
     const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) || (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas);
-    const prep = isCanvas && ocrOptions.prep ? prepared(image) : { canvas: image, scale: 1 };
+    const prep = isCanvas ? prepared(image) : { canvas: image, gray: null };
     const pc = prep.canvas;
     const src = isCanvas ? await toPng(pc) : image;
     // v15: the Korean+English reading (the slower one) of a tall page in two halves on two workers, cut at a blank
     // row near the middle. Lines keep the Korean reading's order (fuseLines), so the cut does not change the text.
-    const cut = isCanvas && mix2 && prep.info ? blankRow(prep.info.gray, image.width, image.height, prep.scale) : 0;
+    const cut = mix2 && prep.gray && ocrOptions.split !== false ? blankRow(prep.gray, image.width, image.height) : 0;
     const pcKeep = pc;
     if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
     // a cancel or a dead worker must not hold the queue: race the run, and on either drop the engines
@@ -277,8 +290,8 @@ async function run(image, onProgress, signal) {
       signal?.removeEventListener('abort', onAbort);
       if (pcKeep !== image) pcKeep.width = pcKeep.height = 0;
     }
-    const raw = { ko: unscale(linesOf(a.data), prep.scale), mix: unscale(linesOf(b.data), prep.scale) };
-    const lines = fuseLines(raw.ko, raw.mix);
+    const raw = { ko: linesOf(a.data), mix: linesOf(b.data) };
+    const lines = refineWords(fuseLines(raw.ko, raw.mix), raw).map(l => ({ ...l, text: fixChars(l.text), words: l.words.map(w => ({ ...w, text: fixChars(w.text) })) }));
     return { text: lines.map(l => l.text).join('\n'), words: lines.flatMap(l => l.words), lines, raw };
   } finally {
     progressFn = null;
