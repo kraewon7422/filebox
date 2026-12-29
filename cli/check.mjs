@@ -4,7 +4,8 @@
 import { execFile } from 'node:child_process';
 import { mkdtempSync, existsSync, statSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, sep } from 'node:path';
+import { Filebox } from './core.mjs';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -47,6 +48,42 @@ try {
   check(r.code === 1 && /one of/.test(r.stderr), `a wrong setting value is refused (${r.stderr.trim()})`);
   r = await cli(['hwp-to-pdf', join(S, 'img.png'), '-o', out]);
   check(r.code === 1 && /does not take/.test(r.stderr), 'a tool that does not take the file is refused');
+  // a locked PDF: the right password opens it; a wrong one ends with an error (it used to retry forever)
+  r = await cli(['pdf-lock', join(S, 'doc-report.pdf'), '-s', 'user=abc', '-o', out, '--json']);
+  const locked = JSON.parse(r.stdout || '[]')[0]?.path;
+  check(r.code === 0 && !!locked, 'pdf-lock made a locked PDF');
+  let t0 = Date.now();
+  r = await cli(['pdf-unlock', locked, '-p', 'wrong', '-o', out]);
+  check(!!locked && r.code === 1 && /암호|password/i.test(r.stderr) && Date.now() - t0 < 60000, `pdf-unlock with a wrong password stops (${((Date.now() - t0) / 1000).toFixed(1)} s, ${r.stderr.trim()})`);
+  r = await cli(['pdf-unlock', locked, '-p', 'abc', '-o', out, '--json']);
+  check(r.code === 0 && JSON.parse(r.stdout || '[]').length === 1, 'pdf-unlock with the right password');
+  r = await cli(['office-to-pdf', join(S, 'office.docx'), '-p', '1234', '-o', out, '--json']);
+  check(r.code === 0 && JSON.parse(r.stdout || '[]').length === 1, 'office-to-pdf takes -p (a document without a password still converts)');
+  // folders inside an archive stay folders; names that climb out ("../../evil.txt") stay inside the output folder
+  const nest = join(out, 'nest');
+  r = await cli(['unpack', join(S, 'zip-utf8.zip'), '-o', nest, '--json']);
+  saved = JSON.parse(r.stdout || '[]');
+  check(saved.some(s => s.path === join(nest, '보고서', '최종보고서.txt')), `unpack keeps folders (${saved.map(s => s.path.slice(nest.length + 1)).join(', ')})`);
+  const trap = join(out, 'trap', 'inner');
+  r = await cli(['unpack', join(S, 'zip-danger.zip'), '-o', trap, '--json']);
+  saved = JSON.parse(r.stdout || '[]');
+  check(saved.length > 0 && saved.every(s => s.path.startsWith(trap + sep)) && !existsSync(join(out, 'evil.txt')) && !existsSync(join(out, 'trap', 'evil.txt')),
+    `a name that climbs out stays inside; the app skips the risky ones itself (${saved.map(s => s.path.slice(trap.length + 1)).join(', ')})`);
+  // the local server serves only the site's files (no dot segments)
+  const fb = new Filebox({ local: true });
+  await fb.open();
+  const base = `http://127.0.0.1:${fb.server.address().port}`;
+  const st = async u => (await fetch(base + u)).status;
+  check(await st('/js/app.js') === 200 && await st('/js/..%2f.git%2fconfig') === 404 && await st('/package.json') === 404 && await st('/js/../package.json') === 404,
+    'local server: app files only, no dot segments');
+  await fb.close();
+  // a job that runs out of time restarts the tab: the next job works (it used to find the old job still running)
+  const slow = new Filebox({ local: true, timeout: 300 });
+  const late = await slow.run('ocr', [join(S, 'pii-scan.pdf')], { settings: { output: 'txt' }, out }).then(() => 'finished', e => e.message);
+  slow.timeout = 600000;
+  const next = await slow.run('img-convert', [join(S, 'img.png')], { settings: { format: 'webp' }, out }).then(r => r.length, e => e.message);
+  check(/no result/.test(late) && next === 1, `after a timeout the next job runs (${late}; next: ${next})`);
+  await slow.close();
 
   // ── MCP server ──
   const transport = new StdioClientTransport({ command: process.execPath, args: [join(here, 'filebox.mjs'), 'mcp', ...where], stderr: 'pipe' });

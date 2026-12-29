@@ -8,7 +8,8 @@ import { dirname, extname, resolve, isAbsolute } from 'node:path';
 import { Filebox } from './core.mjs';
 
 const TEXT = new Set(['.txt', '.md', '.csv', '.json', '.srt', '.smi', '.vtt', '.html', '.xml', '.tsv']);
-const INLINE_MAX = 20000; // characters of a text result shown in the answer as well
+const INLINE_MAX = 20000; // characters of one text result shown in the answer as well
+const INLINE_TOTAL = 60000; // and of all of them together (an unpacked archive may hold hundreds)
 
 export async function serve(options = {}) {
   const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -51,11 +52,16 @@ export async function serve(options = {}) {
       const abs = absolute(files);
       const saved = await fb.run(tool, abs, { settings, out: out_dir ? resolve(out_dir) : dirname(abs[0]), password: password ?? null });
       const content = [{ type: 'text', text: JSON.stringify(saved, null, 2) }];
+      let budget = INLINE_TOTAL, skipped = 0;
       for (const s of saved) {
         if (!TEXT.has(extname(s.path).toLowerCase()) || s.size > INLINE_MAX * 4) continue;
+        if (budget <= 0) { skipped++; continue; }
         const text = readFileSync(s.path, 'utf8');
-        content.push({ type: 'text', text: `--- ${s.name} ---\n${text.length > INLINE_MAX ? `${text.slice(0, INLINE_MAX)}\n… (cut; the whole text is in the file)` : text}` });
+        const cap = Math.min(INLINE_MAX, budget);
+        budget -= Math.min(text.length, cap);
+        content.push({ type: 'text', text: `--- ${s.name} ---\n${text.length > cap ? `${text.slice(0, cap)}\n… (cut; the whole text is in the file)` : text}` });
       }
+      if (skipped) content.push({ type: 'text', text: `(${skipped} more text results are not shown here; read them from their paths)` });
       return { content };
     } catch (e) { return fail(e); }
   });

@@ -6,7 +6,7 @@ import puppeteer from 'puppeteer-core';
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, renameSync, statSync, copyFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { homedir, platform, tmpdir } from 'node:os';
-import { join, resolve, extname, dirname, parse, sep } from 'node:path';
+import { join, resolve, extname, dirname, parse, sep, normalize } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream';
@@ -50,9 +50,11 @@ async function serveRepo() {
   const server = createServer((req, res) => {
     let rel;
     try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html'; } catch { res.writeHead(400).end(); return; }
-    const full = resolve(REPO, rel);
+    // as server/share.mjs: no dot segments ("js/../.git/config" matches the js/ pattern), only the site's files
+    const clean = normalize(rel).split(sep).join('/');
+    const full = join(REPO, clean);
     let st = null;
-    if (full.startsWith(REPO + sep) && PUBLIC.some(re => re.test(rel))) { try { st = statSync(full); } catch { /* none */ } }
+    if (clean === rel && !clean.split('/').some(x => x.startsWith('.')) && PUBLIC.some(re => re.test(clean))) { try { st = statSync(full); } catch { /* none */ } }
     if (!st?.isFile()) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'content-type': MIME[extname(full).toLowerCase()] || 'application/octet-stream', 'content-length': st.size,
       'cache-control': 'no-cache', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' });
@@ -63,11 +65,19 @@ async function serveRepo() {
   return server;
 }
 
-/** a free name in `dir`: "name.ext", else "name (2).ext", … */
+/**
+ * A free path in `dir` for a result name: "name.ext", else "name (2).ext", … Folders in the name (files unpacked
+ * from an archive) are kept as folders under `dir`; "." and ".." parts are dropped, so nothing lands outside it.
+ */
 function freeName(dir, name) {
-  const p = parse(String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_') || 'result');
+  const parts = String(name).split(/[\\/]+/).map(x => x.replace(/[:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '')).filter(x => x && x !== '.' && x !== '..');
+  const base = parts.pop() || 'result';
+  const folder = join(dir, ...parts);
+  if (!resolve(folder).startsWith(resolve(dir))) throw new Error(`unsafe result name: ${name}`);
+  mkdirSync(folder, { recursive: true });
+  const p = parse(base);
   for (let k = 1; ; k++) {
-    const f = join(dir, k === 1 ? p.base : `${p.name} (${k})${p.ext}`);
+    const f = join(folder, k === 1 ? p.base : `${p.name} (${k})${p.ext}`);
     if (!existsSync(f)) return f;
   }
 }
@@ -103,7 +113,9 @@ export class Filebox {
     let url = this.site;
     if (this.local) {
       this.server = await serveRepo();
-      url = `http://127.0.0.1:${this.server.address().port}/`;
+      // ?nosw: no service worker here (each run gets a new port, so a new origin and another cached copy of the
+      // engines in the profile); this server sends the isolation headers itself
+      url = `http://127.0.0.1:${this.server.address().port}/?nosw`;
     }
     const executablePath = this.browserPath || findBrowser();
     const args = ['--no-first-run', '--no-default-browser-check', '--disable-features=Translate'];
@@ -138,7 +150,9 @@ export class Filebox {
     this.cdp = await this.browser.target().createCDPSession();
     this.downloads = new Map(); // guid → waiting resolve, or the final state when it came first (small files)
     this.cdp.on('Browser.downloadWillBegin', e => { const w = this.begin; this.begin = null; w?.(e.guid); });
+    this.browser.on('disconnected', () => this.onGone?.());
     this.cdp.on('Browser.downloadProgress', e => {
+      this.onProgress?.();
       if (e.state !== 'completed' && e.state !== 'canceled') return;
       const w = this.downloads.get(e.guid);
       if (typeof w === 'function') { this.downloads.delete(e.guid); w(e.state); } else this.downloads.set(e.guid, e.state);
@@ -162,7 +176,7 @@ export class Filebox {
       try { return await fn(); } catch (e) {
         // an error from the page arrives with the page's stack appended: the message is its first line
         if (e?.message && !process.env.FILEBOX_DEBUG) e.message = e.message.split('\n')[0];
-        if (!this.page || this.page.isClosed() || /Target closed|Session closed|crash|detached/i.test(String(e?.message))) {
+        if (e?.restart || !this.page || this.page.isClosed() || !this.browser?.connected || /Target closed|Session closed|Connection closed|crash|detached/i.test(String(e?.message))) {
           this.log('the browser tab stopped; it is restarted for the next job');
           await this.close();
         }
@@ -259,6 +273,9 @@ export class Filebox {
         if (!def) throw new Error(`"${tool}" has no setting "${k}" (it has: ${spec.params.map(p => p.key).join(', ') || 'none'})`);
         params[k] = typed(def, v);
       }
+      // the password opens the input: it also fills the tool's own "password" setting (Office documents, PDF unlock,
+      // archives), but never where that setting is the password of what is made (pack-zip, pack-archive)
+      if (password != null && !('password' in params) && !/^pack-/.test(tool) && spec.params.some(p => p.key === 'password')) params.password = String(password);
       const outDir = resolve(out);
       mkdirSync(outDir, { recursive: true });
       const ids = await this.add(paths);
@@ -269,14 +286,19 @@ export class Filebox {
           try { return window.filebox.ops.find(o => o.id === id).accepts(items); } catch { return false; }
         }, tool, ids);
         if (!fits) throw new Error(`"${tool}" does not take ${paths.length === 1 ? 'this file' : 'these files together'} (see which tools do: filebox tools <files>)`);
-        await page.evaluate(pw => window.filebox.setAsk((msg, o) => (o.type === 'password' ? pw : null)), password);
+        // a tool that asks for a password gets this one once per question; asked again (it was wrong), it gets no
+        // answer and stops, instead of trying the same wrong password forever
+        await page.evaluate(pw => {
+          const asked = new Set();
+          window.filebox.setAsk((msg, o) => { if (o.type !== 'password' || pw == null || asked.has(msg)) return null; asked.add(msg); return pw; });
+        }, password);
         const job = page.evaluate(async (tool, ids, params) => {
           const r = await window.filebox.runOp(tool, ids, params);
           if (r == null) throw new Error('the tool did not finish');
           return r.map(i => ({ id: i.id, name: i.name, size: i.blob.size, note: i.note || '' }));
         }, tool, ids, params);
         let timer;
-        made = await Promise.race([job, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`no result after ${Math.round(this.timeout / 60e3)} min`)), this.timeout); })])
+        made = await Promise.race([job, new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error(`no result after ${Math.round(this.timeout / 60e3)} min`), { restart: true })), this.timeout); })])
           .finally(() => clearTimeout(timer));
         await this.cdp.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: outDir, eventsEnabled: true });
         const saved = [];
@@ -291,22 +313,37 @@ export class Filebox {
 
   /** save one workbench item into `dir` under its own name (a free one when taken) */
   async save(id, dir, name) {
-    const begun = new Promise((ok, no) => { this.begin = ok; setTimeout(() => no(new Error(`saving ${name} did not start`)), 60000); });
-    await this.page.evaluate(id => {
-      const it = window.filebox.state.items.find(i => i.id === id);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(it.blob); a.download = 'result';
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 600000);
-    }, id);
-    const guid = await begun;
-    const early = this.downloads.get(guid);
-    const state = typeof early === 'string' ? early : await new Promise(ok => this.downloads.set(guid, ok));
-    this.downloads.delete(guid);
-    if (state !== 'completed') throw new Error(`saving ${name} failed`);
-    const target = freeName(dir, name);
-    const tmp = join(dir, guid);
-    try { renameSync(tmp, target); } catch { copyFileSync(tmp, target); rmSync(tmp, { force: true }); }
-    return target;
+    let startTimer, stallTimer, guid = null;
+    const gone = new Promise((_, no) => { this.onGone = () => no(new Error('the browser closed while saving')); });
+    gone.catch(() => {});
+    try {
+      const begun = new Promise((ok, no) => { this.begin = ok; startTimer = setTimeout(() => no(new Error(`saving ${name} did not start`)), 60000); });
+      begun.catch(() => {});
+      await this.page.evaluate(id => {
+        const it = window.filebox.state.items.find(i => i.id === id);
+        if (!it) throw new Error('result not found');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(it.blob); a.download = 'result';
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 600000);
+      }, id);
+      guid = await Promise.race([begun, gone]);
+      const early = this.downloads.get(guid);
+      const state = typeof early === 'string' ? early : await Promise.race([gone, new Promise((ok, no) => {
+        this.downloads.set(guid, ok);
+        // no progress for 2 minutes: stalled (each progress event restarts the clock)
+        this.onProgress = () => { clearTimeout(stallTimer); stallTimer = setTimeout(() => no(new Error(`saving ${name} stalled`)), 120000); };
+        this.onProgress();
+      })]);
+      if (state !== 'completed') throw new Error(`saving ${name} failed`);
+      const target = freeName(dir, name);
+      const tmp = join(dir, guid);
+      try { renameSync(tmp, target); } catch { copyFileSync(tmp, target); rmSync(tmp, { force: true }); }
+      return target;
+    } finally {
+      clearTimeout(startTimer); clearTimeout(stallTimer);
+      this.begin = this.onProgress = this.onGone = null;
+      if (guid) this.downloads.delete(guid);
+    }
   }
 }
