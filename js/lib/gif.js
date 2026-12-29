@@ -65,6 +65,9 @@ export async function videoToGif(blob, { start = 0, length = 4, width = 480, fps
     const sink = new M.VideoSampleSink(track, { hardwareAcceleration: 'prefer-software' });
     const canvas = new OffscreenCanvas(w, h), g = canvas.getContext('2d', { willReadFrequently: true });
     const pending = [], frames = [];
+    // a frame on its way: after a stop or an error the loop ends and the frames still queued are never awaited,
+    // so their failure must not show as an error on the page (settle() still gets it when it awaits one)
+    const queue = p => { p.catch(() => {}); pending.push(p); };
     const settle = async () => {
       const px = await pending.shift();
       if (px === null) { if (frames.length) frames.push(frames.at(-1)); return; } // nothing at that time: hold the last picture
@@ -77,16 +80,16 @@ export async function videoToGif(blob, { start = 0, length = 4, width = 480, fps
     };
     for await (const s of sink.samplesAtTimestamps(times)) {
       if (signal?.aborted) { s?.close(); throw new DOMException('cancelled', 'AbortError'); }
-      if (!s) { pending.push(Promise.resolve(null)); continue; }
+      if (!s) { queue(Promise.resolve(null)); continue; }
       const vf = s.toVideoFrame(); s.close();
       if (vf.format === 'I420' || vf.format === 'NV12') {
         const rect = vf.visibleRect, buf = new Uint8Array(vf.allocationSize({ rect }));
         const layout = await vf.copyTo(buf, { rect });
         const msg = { op: 'scale', buf, layout, format: vf.format, sw: rect.width, sh: rect.height, w, h, color: colorOf(vf) };
         vf.close();
-        pending.push(call(msg, [buf.buffer]).then(r => r.rgba));
+        queue(call(msg, [buf.buffer]).then(r => r.rgba));
       } else {
-        pending.push(createImageBitmap(vf, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' }).finally(() => vf.close())
+        queue(createImageBitmap(vf, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' }).finally(() => vf.close())
           .then(bmp => { g.drawImage(bmp, 0, 0); bmp.close(); return g.getImageData(0, 0, w, h).data; }));
       }
       if (pending.length >= 2 * n + 2) await settle();

@@ -86,7 +86,9 @@ export function session(inputs, fn, { signal, mt = false } = {}) {
   running++;
   const job = queue.then(() => runSession(inputs, fn, signal, mt && canMultiThread() ? 'mt' : 'st'));
   queue = job.catch(() => {});
-  return job.finally(() => { running--; });
+  const out = job.finally(() => { running--; });
+  out.catch(() => {}); // as before: a session nobody waits for (a prefetch) does not raise an unhandled error; callers that wait still get it
+  return out;
 }
 
 async function runSession(inputs, fn, signal, kind = 'st') {
