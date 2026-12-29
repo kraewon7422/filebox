@@ -70,11 +70,3 @@ SOFTWARE.
 | rhwp / @rhwp/core 0.9.3 (Edward Kim) | MIT (bundled Rust crates MIT / Apache-2.0 / BSD-3-Clause, listed in its notices) | HWP/HWPX page layout for HWP → PDF (v9.5); unmodified files vendor/rhwp, source https://github.com/edwardkim/rhwp. js/core/svgpdf.js ports its equation-glyph table (src/renderer/equation/hancom_glyphs.rs) |
 | Nanum Myeongjo (NAVER, via @kfonts/nanum-myeongjo) | OFL-1.1 | serif font for HWP → PDF (stands in for 함초롬바탕), downloaded only when needed |
 | LibreOffice in WebAssembly via @matbee/libreoffice-converter 2.7.2 | MPL-2.0 | Office documents → PDF and between Office formats (v10); unmodified files in vendor/libreoffice, soffice.wasm and soffice.data stored gzip-compressed. Source: https://www.libreoffice.org and https://www.npmjs.com/package/@matbee/libreoffice-converter |
-
-## Command line and MCP server (`cli/`, installed by `npm install` there, not stored in this repo)
-
-| Component | License | Used for |
-|---|---|---|
-| puppeteer-core | Apache-2.0 | running the app in a headless Chrome or Edge |
-| @modelcontextprotocol/sdk | MIT | the MCP server (stdio) |
-| zod | MIT | MCP tool input checks |

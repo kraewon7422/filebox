@@ -16,7 +16,7 @@ exif = Image.Exif()
 exif[0x010F] = "TestCam"          # Make
 exif[0x0110] = "Model X"          # Model
 exif[0x0132] = "2026:12:28 10:00:00"
-gps = {1: "N", 2: (37.0, 20.0, 15.0), 3: "E", 4: (127.0, 6.0, 30.0)}
+gps = {1: "N", 2: (37.0, 33.0, 59.0), 3: "E", 4: (126.0, 58.0, 41.0)}  # Seoul City Hall (a public landmark)
 exif[0x8825] = gps
 img.save(out / "img-gps.jpg", "JPEG", exif=exif.tobytes(), quality=90)
 img.save(out / "img.jpg", "JPEG", quality=90)

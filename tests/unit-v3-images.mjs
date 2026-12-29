@@ -11,7 +11,7 @@ export default async function ({ test, eq, ok, throws, S }) {
   await test('imgmeta: JPEG GPS/Make found, stripped losslessly (scan data identical)', async () => {
     const b = f('img-gps.jpg');
     const info = M.metaInfo(b, 'jpg');
-    ok(info.exif.gps && Math.abs(info.exif.gps.lat - 37.3375) < 0.001 && Math.abs(info.exif.gps.lon - 127.1083) < 0.001, JSON.stringify(info.exif.gps));
+    ok(info.exif.gps && Math.abs(info.exif.gps.lat - 37.5664) < 0.001 && Math.abs(info.exif.gps.lon - 126.9781) < 0.001, JSON.stringify(info.exif.gps));
     eq(info.exif.make, 'TestCam');
     ok(M.describeMeta(info).includes('위치'), M.describeMeta(info));
     const s = M.stripMeta(b, 'jpg');

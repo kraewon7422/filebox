@@ -47,32 +47,15 @@ Just open **https://kraewon7422.github.io/filebox/** in Chrome, Edge or Whale (S
 
 ## Command line and AI tools (CLI + MCP)
 
-The same tools from a terminal, or for an AI assistant. It runs the app in a headless Chrome or Edge on your computer: files go from your disk into that local browser and the results come back to your disk.
+The same tools from a terminal, or for an AI assistant (Claude, Cursor, Codex, Gemini CLI and others), live in their own repository: **[kraewon7422/filebox-mcp](https://github.com/kraewon7422/filebox-mcp)**. It runs this app in a headless Chrome or Edge on your computer: files go from your disk into that local browser and the results come back to your disk.
 
 ```
-git clone https://github.com/kraewon7422/filebox
-cd filebox/cli
-npm install
-npm install -g .          # the "filebox" command
-
-filebox tools                              # all tools and their settings
-filebox tools report.hwp                   # the tools that take this file
-filebox info mystery-file                  # what a file really is
-filebox hwp-to-pdf report.hwp -o out       # run a tool
-filebox unpack archive.alz -p 1234         # with a password
-filebox ocr scan.pdf -s output=txt         # with a setting
-filebox ocr scan.pdf --json                # machine-readable
+claude mcp add filebox -s user -- npx -y github:kraewon7422/filebox-mcp     # Claude Code
+npm install -g github:kraewon7422/filebox-mcp                               # the "filebox" command
+filebox hwp-to-pdf report.hwp -o out
 ```
 
-Needs Node.js 20+ and Chrome or Edge. By default it loads the app from the live site (only the app's code comes from there); `--local` uses this repository's copy instead (after `npm ci && npm run vendor` in the repository root), fully offline.
-
-**MCP server** (stdio) with three tools: `filebox_tools`, `filebox_inspect`, `filebox_run`. For Claude Code:
-
-```
-claude mcp add filebox -- node /path/to/filebox/cli/filebox.mjs mcp
-```
-
-Other MCP clients: command `node`, arguments `["/path/to/filebox/cli/filebox.mjs", "mcp"]` (on macOS and Linux the installed `filebox mcp` works too). Text results (OCR, HWP text) also come back in the answer.
+Claude Desktop has a one-click extension (`filebox-mcp.mcpb`) on that repository's releases page. Setup for other clients is in its README.
 
 ## Develop
 
@@ -95,12 +78,11 @@ npm run e2e                       # browser tests (screenshots in tests/out/)
 node tests/e2e.mjs ocr            # one group
 node tests/soak.mjs 3             # heavy tools in one tab, 3 rounds: memory must not grow
 node tests/deploy-check.mjs       # fresh clone, built and served under /filebox/
-node cli/check.mjs                # command line + MCP server
 ```
 
 Every push to `main` runs the unit tests and the deployment check on GitHub Actions and publishes the site only if they pass.
 
-Layout: `js/ops/` tools (one `defineOp` each), `js/core/` file formats (ZIP, TAR, ALZ, EGG, PDF…), `js/lib/` engines, `js/workers/` heavy work off the main thread, `server/share.mjs` optional local transfer server, `cli/` command line and MCP, `bench/` benchmarks, `tests/`.
+Layout: `js/ops/` tools (one `defineOp` each), `js/core/` file formats (ZIP, TAR, ALZ, EGG, PDF…), `js/lib/` engines, `js/workers/` heavy work off the main thread, `server/share.mjs` optional local transfer server, `bench/` benchmarks, `tests/`.
 
 ## License
 
@@ -137,19 +119,15 @@ MIT for this project's code. The bundled engines and models keep their own licen
 
 ### 명령줄과 AI 도구 (CLI, MCP)
 
-```
-git clone https://github.com/kraewon7422/filebox
-cd filebox/cli
-npm install
-npm install -g .
+명령어 도구와 AI용 MCP 서버는 별도 저장소 **[kraewon7422/filebox-mcp](https://github.com/kraewon7422/filebox-mcp)** 에 있습니다. Claude, Cursor, Codex 같은 AI에 연결하면 AI가 파일상자 기능을 직접 씁니다.
 
+```
+claude mcp add filebox -s user -- npx -y github:kraewon7422/filebox-mcp     # Claude Code에 등록
+npm install -g github:kraewon7422/filebox-mcp                               # filebox 명령어 설치
 filebox hwp-to-pdf 보고서.hwp -o out
-filebox unpack 자료.alz -p 1234
-filebox ocr 스캔.pdf -s output=txt
-claude mcp add filebox -- node <폴더>/filebox/cli/filebox.mjs mcp      # Claude Code에 MCP로 등록
 ```
 
-내 컴퓨터의 크롬이나 엣지를 화면 없이 켜서 같은 앱으로 처리합니다. 파일은 밖으로 나가지 않습니다. Node.js 20 이상과 크롬 또는 엣지가 필요합니다.
+내 컴퓨터의 크롬이나 엣지를 화면 없이 켜서 같은 앱으로 처리합니다. 파일은 밖으로 나가지 않습니다. Claude Desktop용 한 번에 설치 파일(`filebox-mcp.mcpb`)은 그 저장소의 릴리스에 있습니다.
 
 ### 개발
 
