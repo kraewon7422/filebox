@@ -151,7 +151,11 @@ export function openSheet(title, sub = '') {
 }
 
 /** Ask for a value (password etc). Resolves to the string or null. */
+// automation (the command-line tool, the MCP server) answers questions itself: fn(message, opts) → answer or null
+export const askHook = { fn: null };
+
 export function ask(message, { label = '암호', type = 'password', value = '' } = {}) {
+  if (askHook.fn) return Promise.resolve(askHook.fn(message, { label, type }));
   const d = document.getElementById('ask');
   document.getElementById('askMsg').textContent = tr(message);
   document.getElementById('askLabel').textContent = tr(label);

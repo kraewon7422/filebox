@@ -4,7 +4,7 @@ import { humanSize } from './core/bytes.js';
 import { OPS, GROUPS, opsFor, defaults, Cancelled, ANNOTATORS } from './ops/registry.js';
 import './ops/index.js';
 import { renderPreview } from './ops/basic.js';
-import { h, text, icon, toast, downloadBlob, openSheet, ask } from './ui.js';
+import { h, text, icon, toast, downloadBlob, openSheet, ask, askHook } from './ui.js';
 import { t, tr, applyStatic, setLang, getLang } from './i18n.js';
 import { writeZip } from './core/zip.js';
 import { openRecipes, runRecipe } from './recipes.js';
@@ -573,4 +573,5 @@ window.filebox = {
   runRecipe: (recipe, ids) => runRecipeOn(recipe, state.items.filter(it => ids.includes(it.id)), { quiet: true }),
   openView: (id, ids, opts) => runView(OPS.find(o => o.id === id), state.items.filter(it => ids.includes(it.id)), opts),
   ops: OPS, select: ids => { state.sel = new Set(ids); render(); }, remove: ids => removeItems(new Set(ids)), renderPreview, theme: { set: setTheme, get: getTheme },
+  setAsk: fn => { askHook.fn = fn; }, // automation answers the questions a tool asks (a password); null = ask on screen
 };

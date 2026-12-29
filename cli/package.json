@@ -1,0 +1,15 @@
+{
+  "name": "filebox-cli",
+  "version": "0.1.0",
+  "description": "Filebox from the command line and as an MCP server: archives (ZIP, 7Z, RAR, ALZ, EGG), HWP to PDF, Office to PDF, PDF tools, OCR, redaction, media. Runs in a local headless browser; files are not uploaded.",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "filebox": "filebox.mjs" },
+  "files": ["filebox.mjs", "core.mjs", "mcp.mjs"],
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "puppeteer-core": "^26.3.0",
+    "zod": "^4.6.7"
+  }
+}
