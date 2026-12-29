@@ -1,0 +1,42 @@
+{
+ "at": "2026-12-29T09:33:21.601Z",
+ "cutExact": {
+  "filebox": 0.30685999999940394,
+  "fileboxFirstFrameSsim": 1,
+  "nativeCopy": 0.08174099999999998,
+  "nativeCopyFirstFrameSsim": 1,
+  "nativeReencode": 2.104772000000001
+ },
+ "join": {
+  "filebox": 0.481875,
+  "fileboxMB": 49.53,
+  "native": 0.1754896000000008,
+  "nativeMB": 49.53
+ },
+ "rotate": {
+  "filebox": 0.8953649999983608,
+  "native": 0.09431049999999959,
+  "nativeReencode": 6.792039000000001
+ },
+ "mute": {
+  "filebox": 0.2174249999988824,
+  "native": 0.09197090000000026
+ },
+ "crop916": {
+  "filebox": 7.630324999999255,
+  "native": 2.4915233000000008
+ },
+ "speed2x": {
+  "filebox": 10.58234500000067,
+  "native": 3.7050469999999986
+ },
+ "target8MB": {
+  "filebox": 12.767710000000895,
+  "fileboxMB": 7.62,
+  "fileboxSsim": 0.993579,
+  "native2pass": 6.220767299999992,
+  "nativeMB": 7.628,
+  "nativeSsim": 0.992838,
+  "height": 720
+ }
+}
