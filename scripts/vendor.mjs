@@ -51,6 +51,9 @@ const FILES = [
   ['@ffmpeg/util/dist/esm', 'ffmpeg/util'],
   ['@ffmpeg/core/dist/esm/ffmpeg-core.js', 'ffmpeg/core/ffmpeg-core.js'],
   ['@ffmpeg/core/dist/esm/ffmpeg-core.wasm', 'ffmpeg/core/ffmpeg-core.wasm'],
+  // v12: the multi-threaded build (needs a cross-origin isolated page) for high-quality video: x264 on every core
+  ['@ffmpeg/core-mt/dist/esm/ffmpeg-core.js', 'ffmpeg/core-mt/ffmpeg-core.js'],
+  ['@ffmpeg/core-mt/dist/esm/ffmpeg-core.wasm', 'ffmpeg/core-mt/ffmpeg-core.wasm'],
   // QR code (phone ↔ PC transfer)
   ['qrcode-generator/dist/qrcode.mjs', 'qrcode/qrcode.mjs'],
   ['@noble/secp256k1/index.js', 'noble/secp256k1.js'],

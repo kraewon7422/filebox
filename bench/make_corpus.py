@@ -79,7 +79,11 @@ def make_video():
     cmd = [ffmpeg(), "-y", "-loglevel", "error",
            "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=30",
            "-f", "lavfi", "-i", "sine=frequency=440:duration=30",
-           "-vf", "noise=alls=3:allf=t", "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
+           # tagged BT.709 (and really converted with it), as phone and camera HD videos are: an untagged file is
+           # read as BT.601 by ffmpeg but as BT.709 by browsers, which made the same file decode to different colours
+           "-vf", "noise=alls=3:allf=t,scale=out_color_matrix=bt709:out_range=tv",
+           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+           "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "128k", "-shortest", str(out)]
     subprocess.run(cmd, check=True)
     print(f"video: {out.stat().st_size/2**20:.1f} MB")

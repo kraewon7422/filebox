@@ -147,8 +147,12 @@ const SECTIONS = {
     a = await run(page, 'audio-extract', [id], { format: 'mp3', kbps: '192' });
     r.mp3 = { filebox: a.ms / 1000, native: ff(['-i', src, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', join(OUTD, 'native.mp3')]).seconds };
     a = await run(page, 'make-gif', [id], { start: '5', length: 4, width: '480', fps: '12' });
-    r.gif = { filebox: a.ms / 1000, fileboxMB: MB(a.outs[0].size),
+    const fbGif = await save(page, a.outs[0].id, join(OUTD, 'fb.gif'));
+    // v12: quality too: SSIM of every GIF frame against the same seconds of the source, scaled the same way
+    const gifSsim = gif => +(/All:([\d.]+)/.exec(ff(['-i', gif, '-ss', '5', '-t', '4', '-i', src, '-lavfi', '[0:v]format=yuv444p,setpts=N/12/TB[t];[1:v]fps=12,scale=480:-2:flags=lanczos,format=yuv444p,setpts=N/12/TB[r];[t][r]ssim=shortest=1', '-f', 'null', '-']).log)?.[1] ?? NaN);
+    r.gif = { filebox: a.ms / 1000, fileboxMB: MB(a.outs[0].size), fileboxSsim: gifSsim(fbGif),
       native: ff(['-ss', '5', '-t', '4', '-i', src, '-vf', 'fps=12,scale=480:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', '-loop', '0', join(OUTD, 'native.gif')]).seconds };
+    Object.assign(r.gif, { nativeMB: MB(sz(join(OUTD, 'native.gif'))), nativeSsim: gifSsim(join(OUTD, 'native.gif')) });
     await page.close();
     return r;
   },

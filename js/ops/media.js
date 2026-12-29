@@ -1,12 +1,14 @@
 // v5: media tools on ffmpeg.wasm: sound out of a video, video and sound conversion, GIF from a video.
-import { defineOp, all, isKind, checkCancel } from './registry.js';
+import { defineOp, all, isKind, checkCancel, Cancelled } from './registry.js';
 import { splitName, humanSize } from '../core/bytes.js';
 import { t } from '../i18n.js';
 
 const lazy = () => import('../lib/ffmpeg.js');
 const lazyFast = () => import('../lib/webcodecs.js');
 /** Which engines may run (tests switch the fast one off to check the ffmpeg path). */
-export const engines = { webcodecs: true, last: null };
+// x264First (v12): on a desktop page that allows threads, MP4 goes to x264 on every core first: as fast as the
+// browser's encoder there (whose media pipeline is shared and does not scale) and half the file size.
+export const engines = { webcodecs: true, x264First: true, last: null, threads: 1, gif: null };
 const isVideo = isKind('video');
 const isAudio = isKind('audio');
 const stem = it => splitName(it.name).stem;
@@ -25,24 +27,39 @@ const fmtTime = s => {
  * Convert one item: write it into the engine once, read its streams, let `plan(info)` decide the command
  * ({ before: args before -i, args: args after it, ext, name, note }), run it and return a result item.
  */
-async function convert(it, ctx, plan) {
+async function convert(it, ctx, plan, { mt = false } = {}) {
   const F = await lazy();
   if (it.blob.size > F.MAX_INPUT) throw new Error(t('{0}: 파일이 너무 커요 (최대 {1}).', { 0: it.name, 1: humanSize(F.MAX_INPUT) }));
-  ctx.progress(null, t('{0}: 영상 엔진 준비 중…', { 0: it.name }));
   const inName = `in.${(it.det?.ext || 'bin').replace(/[^a-z0-9]/gi, '') || 'bin'}`;
-  const data = new Uint8Array(await it.blob.arrayBuffer());
-  return F.session([{ name: inName, data }], async ({ exec, read }) => {
-    const info = await F.probeIn(exec, inName);
-    const p = plan(info, F);
-    checkCancel(ctx.signal);
-    const out = `out.${p.ext}`;
-    const label = t('{0}: 변환 중', { 0: it.name });
-    ctx.progress(0, label);
-    await exec([...(p.before || []), '-i', inName, ...p.args, '-y', out], { onProgress: f => ctx.progress(f, label) });
-    const bytes = await read(out);
-    if (!bytes?.length) throw F.userError(t('{0}: 결과 파일이 비어 있어요.', { 0: it.name }));
-    return { name: p.name || outName(it, p.ext), blob: new Blob([bytes], { type: MIME[p.ext] || 'application/octet-stream' }), note: p.note ?? fmtTime(info.duration) };
-  }, { signal: ctx.signal });
+  const go = async multi => {
+    ctx.progress(null, t('{0}: 영상 엔진 준비 중…', { 0: it.name }));
+    const data = new Uint8Array(await it.blob.arrayBuffer()); // handed to the engine: a fresh copy per try
+    return F.session([{ name: inName, data }], async ({ exec, read }) => {
+      const info = await F.probeIn(exec, inName);
+      const p = plan(info, F, { threads: multi ? F.encoderThreads() : 0 });
+      checkCancel(ctx.signal);
+      const out = `out.${p.ext}`;
+      const label = t('{0}: 변환 중', { 0: it.name });
+      ctx.progress(0, label);
+      await exec([...(p.before || []), '-i', inName, ...p.args, '-y', out], { onProgress: f => ctx.progress(f, label) });
+      const bytes = await read(out);
+      if (!bytes?.length) throw F.userError(t('{0}: 결과 파일이 비어 있어요.', { 0: it.name }));
+      return { name: p.name || outName(it, p.ext), blob: new Blob([bytes], { type: MIME[p.ext] || 'application/octet-stream' }), note: p.note ?? fmtTime(info.duration) };
+    }, { signal: ctx.signal, mt: multi });
+  };
+  const multi = mt && F.canMultiThread();
+  try {
+    const r = await go(multi);
+    engines.threads = multi ? F.encoderThreads() : 1;
+    return r;
+  } catch (e) {
+    // the multi-threaded engine stalled or crashed: the same job again on the single-thread one
+    if (!multi || !(e instanceof F.EngineStalled) || ctx.signal?.aborted) throw e;
+    console.warn('ffmpeg mt: falling back to one thread', e);
+    ctx.log?.(t('{0}: 여러 코어 엔진이 멈춰서 한 코어로 다시 변환해요.', { 0: it.name }), 'warn');
+    engines.threads = 1;
+    return go(false);
+  }
 }
 
 const AUDIO_ARGS = {
@@ -101,7 +118,7 @@ defineOp({
   params: [
     { key: 'format', label: '형식', type: 'select', default: 'mp4', options: [['mp4', 'MP4 (H.264, 어디서나 재생)'], ['webm', 'WebM (VP8)']] },
     { key: 'height', label: '화면 크기', type: 'select', default: '0', options: [['0', '그대로'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']], help: '원본보다 크게 만들지는 않음' },
-    { key: 'quality', label: '화질', type: 'select', default: 'normal', options: [['high', '높게 (가장 좋은 화질, 느림)'], ['normal', '보통 (빠름)'], ['small', '작게 (빠름, 파일 작음)']] },
+    { key: 'quality', label: '화질', type: 'select', default: 'normal', options: [['high', '높게 (가장 좋은 화질)'], ['normal', '보통'], ['small', '작게 (파일 작음)']] },
     { key: 'mute', label: '소리 빼기', type: 'checkbox', default: false },
   ],
   async run(items, params, ctx) {
@@ -109,7 +126,10 @@ defineOp({
     for (const it of items) {
       // v9.2: the browser's own (often hardware) codecs first; ffmpeg.wasm when they can not do this file
       // 'high' = x264 (the best quality per byte, as desktop ffmpeg) even though it is slower
-      if (engines.webcodecs && params.quality !== 'high') {
+      const F0 = await lazy();
+      const x264First = engines.x264First && params.format === 'mp4' && F0.canMultiThread() && it.blob.size <= F0.MAX_INPUT
+        && !globalThis.matchMedia?.('(pointer: coarse)').matches; // phones: their hardware encoder is the better deal
+      if (engines.webcodecs && params.quality !== 'high' && !x264First) {
         const label = t('{0}: 변환 중', { 0: it.name });
         ctx.progress(0, label);
         const W = await lazyFast();
@@ -121,18 +141,33 @@ defineOp({
           continue;
         }
       }
-      engines.last = !engines.webcodecs ? 'ffmpeg' : params.quality === 'high' ? 'ffmpeg (high quality)' : `ffmpeg (${(await lazyFast()).lastReason})`;
-      outs.push(await convert(it, ctx, (info, F) => {
+      engines.last = !engines.webcodecs ? 'ffmpeg' : params.quality === 'high' ? 'ffmpeg (high quality)' : x264First ? 'ffmpeg (x264 first)' : `ffmpeg (${(await lazyFast()).lastReason})`;
+      const viaFfmpeg = () => convert(it, ctx, (info, F, { threads }) => {
         if (!info.video) throw F.userError(t('{0}: 영상을 찾지 못했어요.', { 0: it.name }));
         const crf = CRF[params.format][params.quality] ?? CRF[params.format].normal;
         const sound = info.audio && !params.mute;
         const v = params.format === 'mp4'
-          ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart']
-          : ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-crf', String(crf), '-b:v', '2M'];
+          ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', ...(threads ? ['-threads', String(threads)] : [])]
+          : ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-crf', String(crf), '-b:v', '2M', ...(threads ? ['-threads', String(threads), '-row-mt', '1'] : [])];
         const a = !sound ? ['-an'] : params.format === 'mp4' ? ['-c:a', 'aac', '-b:a', '128k'] : ['-c:a', 'libvorbis', '-q:a', '4'];
         // 0:V = a real video stream, never cover art
-        return { ext: params.format, args: ['-map', '0:V:0', ...(sound ? ['-map', '0:a:0'] : []), '-vf', scaleFor(info.video, +params.height), ...v, ...a] };
-      }));
+        // threads also for the decoder (an input option): decoding 1080p was the slowest step
+        return { ext: params.format, before: threads ? ['-threads', String(threads)] : [], args: ['-map', '0:V:0', ...(sound ? ['-map', '0:a:0'] : []), '-vf', scaleFor(info.video, +params.height), ...v, ...a] };
+      }, { mt: true }); // v12: x264/VP8 on every core when the page allows threads (falls back by itself)
+      try {
+        outs.push(await viaFfmpeg());
+      } catch (e) {
+        // x264 first could not do this file (a codec the engine lacks, such as AV1, or too little memory):
+        // the browser's own codecs may still can
+        if (!x264First || !engines.webcodecs || params.quality === 'high' || e instanceof Cancelled || ctx.signal?.aborted) throw e;
+        console.warn('video: x264 failed, trying the browser codecs', e);
+        const label = t('{0}: 변환 중', { 0: it.name });
+        const fast = await (await lazyFast()).convertVideo(it.blob, { format: params.format, height: +params.height, quality: params.quality, mute: params.mute, signal: ctx.signal, onProgress: f => ctx.progress(f, label) });
+        checkCancel(ctx.signal);
+        if (!fast) throw e;
+        engines.last = `webcodecs:${fast.codec} (after x264 failed)`;
+        outs.push({ name: outName(it, params.format), blob: fast.blob, note: `${fmtTime(fast.duration)} · ${fast.width}×${fast.height}` });
+      }
     }
     return outs;
   },
@@ -154,6 +189,21 @@ defineOp({
     const len = Math.min(20, Math.max(0.5, +params.length || 4));
     const outs = [];
     for (const it of items) {
+      // v12: our own encoder on the browser's decoder first (no engine, frames in parallel); ffmpeg if it can not
+      if (engines.webcodecs) {
+        const G = await import('../lib/gif.js');
+        const label = t('{0}: 변환 중', { 0: it.name });
+        ctx.progress(0, label);
+        const r = await G.videoToGif(it.blob, { start, length: len, width: +params.width || 480, fps: +params.fps || 12, signal: ctx.signal, onProgress: f => ctx.progress(f, label) });
+        checkCancel(ctx.signal);
+        if (r?.pastEnd != null) throw new Error(t('{0}: 시작 시간이 영상 길이({1})보다 길어요.', { 0: it.name, 1: fmtTime(r.pastEnd) }));
+        if (r) {
+          engines.gif = 'own';
+          outs.push({ name: `${stem(it)}.gif`, blob: r.blob, note: t('{0}초', { 0: len }) });
+          continue;
+        }
+        engines.gif = `ffmpeg (${G.lastReason})`;
+      } else engines.gif = 'ffmpeg';
       outs.push(await convert(it, ctx, info => {
         if (!info.video) throw F.userError(t('{0}: 영상을 찾지 못했어요.', { 0: it.name }));
         if (info.duration != null && start >= info.duration) throw F.userError(t('{0}: 시작 시간이 영상 길이({1})보다 길어요.', { 0: it.name, 1: fmtTime(info.duration) }));

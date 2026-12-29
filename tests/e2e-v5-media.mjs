@@ -96,6 +96,8 @@ export default async function ({ browser, test, eq, ok }) {
 
   const engine = () => page.evaluate(async () => (await import('/js/ops/media.js')).engines.last);
   const setFast = on => page.evaluate(async v => { (await import('/js/ops/media.js')).engines.webcodecs = v; }, on);
+  // the v9.2 tests below are about the browser-codec path: on this desktop page MP4 would go to x264 first (v12)
+  await page.evaluate(async () => { (await import('/js/ops/media.js')).engines.x264First = false; });
   await test('v9.2: an H.264 MP4 is converted by the browser codecs (WebCodecs), never upscaled; MPEG-4 part 2 and AVI fall back to ffmpeg with a reason', async () => {
     const [name] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '720', quality: 'normal', mute: false });
     eq(await engine(), 'webcodecs:avc');
@@ -139,21 +141,43 @@ export default async function ({ browser, test, eq, ok }) {
       const bytes = new Uint8Array(await it.blob.arrayBuffer());
       const dec = new ImageDecoder({ data: bytes, type: 'image/gif' });
       await dec.tracks.ready;
-      const f = await dec.decode({ frameIndex: 0 });
-      // where is the red square in the first frame? (it moves right: x ≈ 20 + 12.6·frame; at 1.0 s ≈ 146-206)
-      const c = new OffscreenCanvas(f.image.displayWidth, f.image.displayHeight);
-      const g = c.getContext('2d'); g.drawImage(f.image, 0, 0);
-      const px = g.getImageData(0, 120, c.width, 1).data;
-      const red = []; for (let x = 0; x < c.width; x++) { const [r, gg, b] = px.slice(x * 4, x * 4 + 3); if (r > 150 && gg < 110 && b < 110) red.push(x); }
-      return { head: String.fromCharCode(...bytes.slice(0, 6)), frames: dec.tracks.selectedTrack.frameCount, w: f.image.displayWidth, squareX: red.length ? Math.round((red[0] + red.at(-1)) / 2) : null };
+      const at = async k => {
+        const f = await dec.decode({ frameIndex: k });
+        // where is the red square? (it moves right: x ≈ 20 + 12.6·frame; at 1.0 s ≈ 146-206)
+        const c = new OffscreenCanvas(f.image.displayWidth, f.image.displayHeight);
+        const g = c.getContext('2d'); g.drawImage(f.image, 0, 0);
+        const px = g.getImageData(0, 120, c.width, 1).data;
+        const red = []; for (let x = 0; x < c.width; x++) { const [r, gg, b] = px.slice(x * 4, x * 4 + 3); if (r > 150 && gg < 110 && b < 110) red.push(x); }
+        return { w: f.image.displayWidth, x: red.length ? Math.round((red[0] + red.at(-1)) / 2) : null, width: red.length };
+      };
+      const count = dec.tracks.selectedTrack.frameCount, first = await at(0), last = await at(count - 1);
+      return { head: String.fromCharCode(...bytes.slice(0, 6)), frames: count, w: first.w, squareX: first.x, lastX: last.x, lastWidth: last.width, engine: (await import('/js/ops/media.js')).engines.gif };
     }, name);
     ok(g.head === 'GIF89a' && g.frames >= 6 && g.frames <= 10 && g.w === 320, JSON.stringify(g));
     ok(g.squareX > 150 && g.squareX < 215, `first frame is from 1.0 s: ${JSON.stringify(g)}`);
+    eq(g.engine, 'own', 'our encoder (v12), not ffmpeg');
+    // the last frame is built from transparent pieces over the earlier ones: the square moved on and is whole
+    ok(g.lastX > g.squareX + 40 && g.lastWidth > 20 && g.lastWidth < 70, `last frame: ${JSON.stringify(g)}`);
   });
 
   await test('v5 GIF: a start past the end is refused', async () => {
     const err = await runErr('make-gif', await id('clip.mp4'), { start: '0:30', length: 2 });
     ok(err?.includes('길이'), String(err));
+  });
+
+  await test('v12 GIF: stop while our encoder works ends at once, and the next GIF still comes out', async () => {
+    const vid = await id('clip.mp4');
+    const res = await page.evaluate(async id => {
+      const t0 = performance.now();
+      const p = window.filebox.runOp('make-gif', [id], { start: '0', length: 2, width: '480', fps: '15' }).then(() => 'done', e => `stopped:${e.name}`);
+      for (let i = 0; i < 300 && !document.getElementById('progMsg').textContent.includes('변환 중'); i++) await new Promise(r => setTimeout(r, 5));
+      document.getElementById('cancelBtn').click();
+      return { r: await p, ms: performance.now() - t0 };
+    }, vid);
+    ok(res.r === 'done' || res.r.startsWith('stopped'), JSON.stringify(res));
+    ok(res.ms < 10000, `stopped in ${res.ms} ms`);
+    const [name] = await run('make-gif', vid, { start: '0', length: 1, width: '320', fps: '8' });
+    ok(/\.gif$/.test(name), name);
   });
 
   await test('v5: stopping a conversion works, and the next one still runs', async () => {
@@ -188,6 +212,32 @@ export default async function ({ browser, test, eq, ok }) {
     });
   }
 
+  await test('v12: high quality runs x264 on several cores (isolated page); a failing multi-core engine falls back to one core', async () => {
+    const threads = () => page.evaluate(async () => (await import('/js/ops/media.js')).engines.threads);
+    ok(await page.evaluate(() => crossOriginIsolated), 'page is isolated');
+    await page.evaluate(async () => { (await import('/js/ops/media.js')).engines.x264First = true; });
+    const [norm] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '0', quality: 'normal', mute: false });
+    eq(await engine(), 'ffmpeg (x264 first)');
+    ok(await threads() > 1, `normal: threads ${await threads()}`);
+    ok(Math.abs((await soundInfo(norm)).hz - 440) < 15, 'sound kept');
+    const [hi] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '0', quality: 'high', mute: false });
+    ok(await threads() > 1, `threads ${await threads()}`);
+    const p = await playInfo(hi);
+    ok(p.h === 240 && Math.abs(p.duration - 2) < 0.3, JSON.stringify(p));
+    await page.evaluate(async () => { (await import('/js/lib/ffmpeg.js')).testHooks.failMt = true; });
+    const [again] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '0', quality: 'high', mute: false });
+    await page.evaluate(async () => { (await import('/js/lib/ffmpeg.js')).testHooks.failMt = false; });
+    eq(await threads(), 1, 'fell back to one core');
+    ok((await playInfo(again)).h === 240, 'fallback result plays');
+    // an engine that goes silent (here: before its first command) is stopped by the watchdog and the job redone
+    await page.evaluate(async () => { const h = (await import('/js/lib/ffmpeg.js')).testHooks; h.hangMt = true; h.stallMs = 3000; });
+    const t0 = Date.now();
+    const [third] = await run('video-convert', await id('clip.mp4'), { format: 'mp4', height: '0', quality: 'high', mute: false });
+    await page.evaluate(async () => { const h = (await import('/js/lib/ffmpeg.js')).testHooks; h.hangMt = false; h.stallMs = null; });
+    eq(await threads(), 1, 'hang → one core');
+    ok(Date.now() - t0 < 60000, `recovered in ${Date.now() - t0} ms`);
+    ok((await playInfo(third)).h === 240, 'result after a hang plays');
+  });
   await test('v5: no page errors', async () => { eq(errors, []); });
   await page.close();
 }
