@@ -52,6 +52,10 @@ export default function ({ test, eq, ok }) {
     eq(pickWord(k('안팎으로', 80), k('AFORE', 90)).text, '안팎으로');
     eq(pickWord(k('안팎으로', 20), k('AFORE', 90)).text, 'AFORE', 'a very unsure Korean reading loses');
     eq(pickWord(k('실험', 60), k('실험', 70)).conf, 70, 'same script: surer one');
+    // measured pairs: one-syllable scraps of English lose to a sure English reading; real Korean words win
+    eq(pickWord(k('가', 82), k('The', 89)).text, 'The');
+    eq(pickWord(k('약', 93), k('of', 83)).text, '약');
+    eq(pickWord(k('평균', 90), k('BRE', 65)).text, '평균');
   });
 
   test('v15 ocr: refineWords swaps single words in place, one to one', () => {
@@ -62,7 +66,12 @@ export default function ({ test, eq, ok }) {
       { text: 'IhE', conf: 50, box: box(0, 90) }, { text: 'USB', conf: 75, box: box(102, 158) }, { text: '01', conf: 40, box: box(170, 200) }] }] };
     const [out] = refineWords([line], raw);
     eq(out.text, '파일은 USB 에');
-    eq(out.words[1].box, box(100, 160), 'keeps the kept line\'s box');
+    eq(out.words[1].text, 'USB');
+    // scraps: the Korean reading split "GitHub" into two syllables lying on the one English word
+    const scr = { from: 'ko', text: '이 타 저장소', box: box(0, 400), conf: 80, words: [
+      { text: '이', conf: 92, box: box(0, 40) }, { text: '타', conf: 87, box: box(42, 90) }, { text: '저장소', conf: 90, box: box(110, 200) }] };
+    const [o2] = refineWords([scr], { ko: [scr], mix: [{ words: [{ text: 'GitHub', conf: 96, box: box(0, 92) }, { text: 'AE', conf: 70, box: box(110, 200) }] }] });
+    eq(o2.text, 'GitHub 저장소');
   });
 
   test('v15 ocr: middle dot read as ㆍ is put back; grey from RGBA', () => {

@@ -216,35 +216,56 @@ const shiftBlocks = (blocks, dy) => blocks.map(bl => ({ ...bl, bbox: shiftBox(bl
  * and the reading that suits the word's script is taken: English from the mixed model, Hangul from the Korean one;
  * otherwise the surer of the two. */
 const HANGUL = /[가-힣]/, LATIN2 = /[A-Za-z].*[A-Za-z]/;
-/** of two readings of one word, the one to keep */
+/**
+ * Of two readings of one word, the one to keep. Measured on the bench pages: the Korean model breaks an English
+ * word into one-syllable scraps ("GitHub" → "이" "타", "The" → "가") while the mixed model reads it at 85–96
+ * confidence; the mixed model turns a Korean word into Latin at lower confidence ("평균" → "BRE" 65, "약" → "of" 83).
+ */
 export function pickWord(ko, mix) {
   const kH = HANGUL.test(ko.text), mH = HANGUL.test(mix.text);
-  if (kH && !mH) return ko.conf >= 50 || mix.conf < ko.conf + 15 ? ko : mix; // mixed model made Hangul into Latin
+  if (kH && !mH) {
+    if (!ko.scraps && (ko.text.match(/[가-힣]/g) || []).length >= 2 && ko.conf >= 60) return ko; // a real Korean word, read surely (not syllable scraps joined)
+    if (mix.conf >= 85 && mix.conf >= ko.conf) return mix;
+    return ko.conf >= mix.conf - 10 ? ko : mix;
+  }
   if (!kH && !mH && LATIN2.test(mix.text) && !LATIN2.test(ko.text)) return mix; // Korean model cannot spell English
   if (!kH && mH) return mix.conf >= ko.conf - 5 ? mix : ko;
   return mix.conf > ko.conf ? mix : ko;
 }
 const share = (a, b) => overlap(a, b) / Math.min(area(a), area(b));
-/** each kept line's words, chosen word by word against the other reading (see above) */
+const union = bs => ({ x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1)) });
+/**
+ * Each kept line's words, chosen against the other reading. Words are matched by place: one kept word to one other
+ * word, or several kept words (scraps) that all lie on one other word, or one kept word over several other words.
+ * A group is compared as a whole (texts joined, confidence the lowest) and replaced as a whole.
+ */
 export function refineWords(lines, raw) {
   const pool = { ko: raw.ko.flatMap(l => l.words), mix: raw.mix.flatMap(l => l.words) };
   return lines.map(l => {
     const other = pool[l.from === 'mix' ? 'ko' : 'mix'];
     if (!other?.length || !l.words?.length) return l;
+    const cands = l.words.map(w => other.filter(o => share(w.box, o.box) > 0.5));
+    const out = [];
     let changed = false;
-    const words = l.words.map(w => {
-      const cands = other.filter(o => share(w.box, o.box) > 0.5);
-      if (cands.length !== 1) return w;
-      const o = cands[0];
-      // one to one: the other word must not also cover a neighbour of this one
-      if (l.words.filter(x => share(x.box, o.box) > 0.5).length !== 1) return w;
-      const [ko, mix] = l.from === 'mix' ? [o, w] : [w, o];
+    for (let i = 0; i < l.words.length;) {
+      const c = cands[i];
+      if (!c.length) { out.push(l.words[i++]); continue; }
+      // the run of kept words that point at exactly the same other words
+      let j = i + 1;
+      while (j < l.words.length && cands[j].length === c.length && cands[j].every((o, k) => o === c[k])) j++;
+      const mine = l.words.slice(i, j);
+      // the other words must not reach outside this run
+      const clean = c.every(o => l.words.every((x, k) => (k >= i && k < j) || share(x.box, o.box) <= 0.5));
+      if (!clean || (mine.length > 1 && c.length > 1)) { out.push(...mine); i = j; continue; }
+      const join = ws => ({ text: ws.map(w => w.text).join(ws.length > 1 && ws.every(w => HANGUL.test(w.text)) ? '' : ' '), conf: Math.min(...ws.map(w => w.conf)), box: union(ws.map(w => w.box)), scraps: true });
+      const a = mine.length === 1 ? mine[0] : join(mine), b = c.length === 1 ? c[0] : join(c);
+      const [ko, mix] = l.from === 'mix' ? [b, a] : [a, b];
       const best = pickWord(ko, mix);
-      if (best === w) return w;
-      changed = true;
-      return { ...best, box: w.box };
-    });
-    return changed ? { ...l, words, text: words.map(w => w.text).join(' ') } : l;
+      if (best === a) out.push(...mine);
+      else { changed = true; out.push(...(c.length === 1 ? [{ ...c[0] }] : c.map(o => ({ ...o })))); }
+      i = j;
+    }
+    return changed ? { ...l, words: out, text: out.map(w => w.text).join(' ') } : l;
   });
 }
 /** the middle dot read as the old Hangul letter ㆍ (identical shapes; ㆍ is not used in modern writing) */
