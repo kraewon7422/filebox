@@ -52,6 +52,7 @@ function annotate(items) {
 }
 
 function removeItems(ids) {
+  for (const it of state.items) if (ids.has(it.id) && it.thumb) { URL.revokeObjectURL(it.thumb); it.thumb = null; }
   state.items = state.items.filter(it => !ids.has(it.id));
   for (const id of ids) state.sel.delete(id);
   render();
@@ -83,6 +84,60 @@ function render() {
   renderTools();
 }
 
+/* v13: small pictures in the list — images and the first page of a PDF, drawn sharp for the screen */
+const THUMB_IMG = new Set(['png', 'jpg', 'gif', 'webp', 'bmp', 'avif', 'ico']);
+const thumbable = it => !it.thumbTried && it.det && ((it.det.kind === 'image' && THUMB_IMG.has(it.det.ext) && it.blob.size <= 40 * 2 ** 20)
+  || (it.det.ext === 'pdf' && it.blob.size <= 60 * 2 ** 20));
+const thumbQueue = [];
+let thumbsRunning = 0;
+function queueThumb(it) {
+  if (!thumbable(it)) return;
+  it.thumbTried = true;
+  thumbQueue.push(it);
+  pumpThumbs();
+}
+async function pumpThumbs() {
+  while (thumbsRunning < 2 && thumbQueue.length) {
+    const it = thumbQueue.shift();
+    if (!state.items.includes(it)) continue;
+    thumbsRunning++;
+    makeThumb(it).then(url => {
+      if (!url) return;
+      if (!state.items.includes(it)) { URL.revokeObjectURL(url); return; }
+      it.thumb = url;
+      const ext = document.querySelector(`.item[data-id="${it.id}"] .ext`);
+      if (ext) setThumb(ext, it);
+    }).catch(e => console.warn('thumbnail', it.name, e)).finally(() => { thumbsRunning--; pumpThumbs(); });
+  }
+}
+async function makeThumb(it) {
+  const side = Math.round(48 * Math.min(3, Math.max(1, devicePixelRatio || 1)));
+  let src;
+  if (it.det.ext === 'pdf') {
+    const P = await import('./lib/pdfjs.js');
+    const doc = await P.openPdf(new Uint8Array(await it.blob.arrayBuffer()));
+    try {
+      const pg = await doc.getPage(1);
+      const vp = pg.getViewport({ scale: 1 });
+      src = (await P.renderPage(doc, 1, { scale: side / Math.max(vp.width, vp.height) })).canvas;
+    } finally { P.closePdf(doc); }
+  } else {
+    const bmp = await createImageBitmap(it.blob);
+    const k = side / Math.min(bmp.width, bmp.height); // cover: the short side fills the square
+    src = document.createElement('canvas');
+    src.width = Math.max(1, Math.round(bmp.width * Math.min(1, k))); src.height = Math.max(1, Math.round(bmp.height * Math.min(1, k)));
+    const g = src.getContext('2d'); g.imageSmoothingQuality = 'high';
+    g.drawImage(bmp, 0, 0, src.width, src.height); bmp.close();
+  }
+  const blob = await new Promise(r => src.toBlob(r, 'image/webp', 0.9));
+  return blob ? URL.createObjectURL(blob) : null;
+}
+function setThumb(ext, it) {
+  ext.classList.add('has-thumb');
+  ext.classList.toggle('doc', it.det.ext === 'pdf');
+  if (!ext.querySelector('img')) ext.append(h('img', { src: it.thumb, alt: '', decoding: 'async' }));
+}
+
 function itemRow(it) {
   const d = it.det;
   const mm = extMismatch(it.name, d);
@@ -97,7 +152,7 @@ function itemRow(it) {
     onchange: e => { e.target.checked ? state.sel.add(it.id) : state.sel.delete(it.id); render(); } });
   return h('li.item', { class: state.sel.has(it.id) ? 'item sel' : 'item', dataset: { id: it.id } },
     cb,
-    h('span.ext', { dataset: { kind: d.kind } }, d.ext || '?'),
+    (() => { const ext = h('span.ext', { dataset: { kind: d.kind } }, h('span.ext-t', d.ext || '?')); if (it.thumb) setThumb(ext, it); else queueThumb(it); return ext; })(),
     h('div.item-main',
       h('div.item-name', text(it.name.replace(/[\u202A-\u202E\u2066-\u2069]/g, c => `⟦U+${c.charCodeAt(0).toString(16).toUpperCase()}⟧`))),
       h('div.item-meta', h('span', d.label), h('span', humanSize(it.blob.size)),

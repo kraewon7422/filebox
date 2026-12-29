@@ -11,7 +11,7 @@ defineOp({
   desc: '내용으로 실제 형식 확인, 미리보기',
   accepts: items => items.length === 1,
   async view([it], ctx) {
-    const { body, alive } = ctx.sheet('파일 정보', it.name);
+    const { body, alive, onGone } = ctx.sheet('파일 정보', it.name);
     const d = it.det;
     const mm = extMismatch(it.name, d);
     const kv = h('dl.kv',
@@ -25,18 +25,38 @@ defineOp({
     );
     if (!alive()) return; // another window opened while reading
     const pv = h('div.preview');
-    body.append(kv, pv);
+    body.append(pv, h('h3.pv-info', '파일 정보'), kv); // v13: the preview first, the details under it
     const sha = kv.querySelector('#sha');
     if (it.blob.size <= 512 * 2 ** 20) sha256Hex(it.blob).then(x => { sha.textContent = x; });
-    await renderPreview(it, pv);
+    await renderPreview(it, pv, { alive, onGone });
   },
 });
 
 /** Render a quick preview of an item into `el`. Later versions register more renderers. */
 export const PREVIEWERS = [];
-export async function renderPreview(it, el) {
+/**
+ * vctx: { alive(), onGone(fn) } of the window the preview sits in. Without one (a preview inside another view),
+ * the preview counts as alive while its box is on the page, and frees its resources once the box is gone.
+ */
+export async function renderPreview(it, el, vctx) {
   const d = it.det;
-  for (const p of PREVIEWERS) if (p.accepts(it)) return p.render(it, el);
+  const box = h('div.pv');
+  el.append(box);
+  if (!vctx) {
+    const fns = [];
+    const timer = setInterval(() => { if (!box.isConnected) { clearInterval(timer); fns.splice(0).forEach(f => { try { f(); } catch { /* ignore */ } }); } }, 1500);
+    vctx = { alive: () => box.isConnected, onGone: fn => { if (box.isConnected) fns.push(fn); else fn(); } };
+  }
+  const { VIEWERS } = await import('../lib/viewer.js');
+  for (const p of [...PREVIEWERS, ...VIEWERS]) {
+    if (!p.accepts(it)) continue;
+    try { return await p.render(it, box, vctx); } catch (e) {
+      console.warn('preview failed', e);
+      if (vctx.alive()) box.replaceChildren(h('p.flag.danger', raw(t(e?.message || String(e)))));
+      return;
+    }
+  }
+  el = box;
   const url = () => previewUrl(new Blob([it.blob], { type: d.mime }));
   if (d.kind === 'image' && ['png', 'jpg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif'].includes(d.ext)) {
     el.append(h('img', { src: url(), alt: raw(it.name) }));
